@@ -6,15 +6,16 @@
 
 <p align="center">
   <strong>Your folders of courses, books, videos and photos, as one catalog you can browse.</strong><br>
-  Tick the folders on any drive. FilesViewHub shows each course, book, album and video as a card
-  with its cover, lets you search all of them at once, and remembers what is next and what is done.
-  It never changes your files.
+  For anyone with years of files on many drives. Tick the folders, and FilesViewHub shows each
+  course, book, album, video and day of photos as a card with its cover, searches all of them at
+  once, and remembers what is next and what is done. Nothing is imported or copied, and it never
+  changes your files.
 </p>
 
 <p align="center">
   <a href="https://github.com/fallenfuzz/filesviewhub/releases/latest"><img src="https://img.shields.io/github/v/release/fallenfuzz/filesviewhub?style=flat-square&color=2f6fdb" alt="Release"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2f6fdb?style=flat-square" alt="Licence: GPL 3.0 or later"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2f6fdb?style=flat-square" alt="Platform: Windows and Linux">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2f6fdb?style=flat-square" alt="Platform: Windows, macOS and Linux">
 </p>
 
 <p align="center">
@@ -39,14 +40,25 @@
 
 ---
 
+## Who it is for
+
+- **Courses you collected and never finished.** Each course is one card with its lessons and
+  their lengths, and **Continue** opens the first lesson you have not ticked.
+- **Books in several formats on two drives.** A book in PDF, EPUB and DjVu is one card, and a
+  Books folder on a second drive can show inside the first.
+- **Years of phone photos.** A calendar of years, months and days, and a Review that finds extra
+  shots of one moment and copies sent over WhatsApp.
+- **Everything else.** Videos, albums and documents on a USB disk, a network share, Dropbox or
+  OneDrive, all in one search. A file that is only in the cloud is never downloaded.
+
+## Not another file explorer
+
+Keep your file explorer for files. FilesViewHub shows what the files make up: a course, not 40
+videos and their subtitles; a book, not three files with one name; a moment, not 12 shots of it.
+Each folder you tick is a Section, and its kind decides what becomes a card. The app guesses the
+kind from what is inside, and you can change it for any folder.
+
 ## What it does
-
-### Folders become cards
-
-Each folder you tick is a Section, and its kind decides what becomes a card: a course with its
-lessons, a book in all its formats, an album or activity pack, a single video, or a day of photos.
-The app guesses the kind from what is inside, and you can change it, for a Section or for any
-folder in it.
 
 ### Covers it finds by itself
 
@@ -126,8 +138,14 @@ its data in a `StoredData` folder next to itself, so it is portable and leaves n
 1. Download `FilesViewHub-<version>-build-<n>-linux-x86_64.AppImage`.
 2. `chmod +x FilesViewHub-*.AppImage`, then run it. FFmpeg and PDFium are inside it.
 
-macOS is next. The [user guide](../README.md), also in the app under **Settings, Help**, covers
-everything else.
+**macOS 13 or later**
+
+1. Download the `.dmg` for your Mac: `macos-arm64` for Apple silicon, `macos-x64` for Intel.
+2. Drag the `FilesViewHub` folder into **Applications** and open `FilesViewHub.app` in it. The
+   app is not signed yet: the [user guide](../README.md#on-a-mac) says how to open it the first
+   time.
+
+The [user guide](../README.md), also in the app under **Settings, Help**, covers everything else.
 
 ## Built with
 

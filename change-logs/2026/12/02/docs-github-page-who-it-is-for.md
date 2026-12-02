@@ -1,0 +1,1 @@
+The GitHub page opens with who the app is for (unfinished courses, books in several formats, years of phone photos, files on many drives) and how it differs from a file explorer, and its quick start covers macOS.
