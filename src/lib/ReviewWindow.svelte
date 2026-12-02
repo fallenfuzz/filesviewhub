@@ -15,8 +15,8 @@
   import { S } from './strings'
 
   const win = getCurrentWindow()
-  let catalog = $state<Catalog>({ v: 1, sections: [] })
-  let marks = $state<Marks>({ v: 2, marks: {}, ticks: {} })
+  let catalog = $state.raw<Catalog>({ v: 1, sections: [] })
+  let marks = $state.raw<Marks>({ v: 2, marks: {}, ticks: {} })
   let notes = $state<Notes>({})
   let thumbs = $state<Record<string, Thumb>>({})
   let request = $state<ReviewRequest | null>(null)
