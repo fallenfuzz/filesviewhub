@@ -13,7 +13,8 @@ Linux ships as an AppImage.
 > `docs/done.md`; how it looks: `DESIGN.md`; how skills use the issues and records: `docs/agents/`;
 > remaining work: GitHub issues, labelled `bug`, `major`, `release`, `macos`,
 > `linux`; product references: `docs/references.md`; how to send a change: `CONTRIBUTING.md`;
-> instructions for people (also shown in Settings, Help): `README.md`. A package's release note is
+> instructions for people (also shown in Settings, Help): `README.md`; the GitHub page:
+> `.github/README.md`. A package's release note is
 > its annotated tag (`git tag -l 'filesviewhub-*'`, then `git show <tag>`). Update this file in the
 > same change as anything it describes.
 
