@@ -20,6 +20,7 @@
   import { api, COLORS, natural, place, type Catalog, type KindPreview, type Section } from './api'
   import { KINDS, S } from './strings'
   import { ui } from './ui.svelte'
+  import { holdsOthers, placesFor } from './inside'
   import { LEVELS, viewIn, type Level } from './views'
   import { openMenu, menuOpen } from './menus.svelte'
   import { kindFrom, offerable, ownOf, topFoldersOf, viewFrom, yearLike } from './folders.svelte'
@@ -226,12 +227,10 @@
     onOthers = e.key === 'ArrowRight' || e.key === 'ArrowLeft' ? !onOthers : to
     tick().then(() => { const t = stage?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'); t?.focus(); t?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) })
   }
-  /** The Sections a Split-out Section came from, nearest first: it cannot show inside one, where its folder is (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
-  const chain = (id?: string): string[] => { const f = catalog.sections.find(t => t.id === id); return f ? [f.id, ...chain(f.split_from)] : [] }
-  const cameFrom = new Set(chain(s.split_from))
-  const others = $derived(catalog.sections.filter(t => t.id !== s.id && !ui.merge[t.id] && !cameFrom.has(t.id)))
+  /** The Sections this one can show inside. */
+  const others = $derived(placesFor(catalog.sections, ui.merge, s))
   /** A Section with others shown inside it stays its own, so no Section is two steps inside another. */
-  const holds = $derived(catalog.sections.some(t => ui.merge[t.id] === s.id))
+  const holds = $derived(holdsOthers(catalog.sections, ui.merge, s.id))
   const insideName = $derived(merge ? catalog.sections.find(t => t.id === merge)?.name ?? '' : '')
   function insideMenu(e: MouseEvent) {
     openMenu(e, [

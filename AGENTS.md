@@ -1,6 +1,6 @@
 # FilesViewHub
 
-Guidance for AI coding agents (Claude Code, Codex, Cursor and others) working in this repository.
+Guidance for AI coding agents working in this repository.
 `CLAUDE.md` imports this file, so every agent reads the same text.
 
 FilesViewHub is a desktop app (Tauri 2, Rust core, Svelte and TypeScript UI) that turns folders a
@@ -76,7 +76,7 @@ Linux ships as an AppImage.
   catalog, the settings and every change to the catalog; `lib.rs` commands.
 - `src/` (Svelte UI): the view levels of each kind and the views built in `lib/views.ts`; the
   cards' order in `lib/sort.ts`; each folder's own kind and views in
-  `lib/folders.svelte.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
+  `lib/folders.svelte.ts`; which Section shows inside which in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
   folders with their Works and files in `lib/tree.ts` (one pass per Section; checked by
   `scripts/tree.test.mjs`); the catalog's parts made whole in `lib/packed.ts` (checked against
   `scripts/packed.fixture.json`, which the Rust tests write); their made-up samples in

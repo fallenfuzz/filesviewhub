@@ -42,6 +42,7 @@
   import { closeMenu, menuOpen, openMenu, type MenuItem } from './menus.svelte'
   import { diskOf as diskRel, folderKinds, homeOf, homesOf, kindAt, loadFolders, othersOf, offerable, ownEvent, ownOf, photoFolderOf, relsOf, viewFrom } from './folders.svelte'
   import { sectionOf } from './orphans'
+  import { insideOf, partsOf, shownIdOf } from './inside'
   import { Tree, type Sub } from './tree'
 
   let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, onputback, onoffer, onagain }: {
@@ -203,9 +204,9 @@
 
   // Merged Sections show as one (`decisions/2026/10/05/checked-folders-on-any-drive.md`): the Works and files of each, under the first one's name.
   const sections = $derived.by(() => {
-    const into = (s: Section) => ui.merge[s.id] && catalog.sections.some(t => t.id === ui.merge[s.id] && !ui.merge[t.id]) ? ui.merge[s.id] : ''
-    return catalog.sections.filter(s => !into(s)).map(s => {
-      const more = catalog.sections.filter(m => into(m) === s.id)
+    const cs = catalog.sections
+    return cs.filter(s => !insideOf(cs, ui.merge, s.id)).map(s => {
+      const more = partsOf(cs, ui.merge, s.id).slice(1)
       return more.length ? { ...s, online: s.online || more.some(m => m.online), works: joined([s, ...more]),
         unlisted: [...s.unlisted ?? [], ...more.flatMap(m => m.unlisted ?? [])], links: [...s.links ?? [], ...more.flatMap(m => m.links ?? [])] } : s
     })
@@ -316,7 +317,7 @@
    * place: one gone from its drive or shown inside another Section has no place to open. */
   const linksHere = $derived((section?.links ?? []).flatMap(l => {
     // One shown inside another Section links to that one, where its cards are.
-    const to = sections.find(x => x.id === l.id) ?? sections.find(x => x.id === ui.merge[l.id])
+    const to = sections.find(x => x.id === shownIdOf(catalog.sections, ui.merge, l.id))
     return to && !to.gone && to.id !== section!.id ? [{ l, to }] : []
   }))
   /** The open Section's folders, made once per Section; the folders in each, once per filter. */
@@ -560,7 +561,7 @@
   /** What the offers depend on: the Sections at this top, as last read, and whether each was
    * answered. A Mark, a thumbnail or a settings change that alters none of it does not ask again;
    * nothing is asked while folders are read. */
-  const offerKey = $derived(offerTop && !reading ? catalog.sections.filter(x => x.id === offerTop || ui.merge[x.id] === offerTop)
+  const offerKey = $derived(offerTop && !reading ? partsOf(catalog.sections, ui.merge, offerTop)
     .map(x => [x.id, x.scanned_at, x.files, x.works.length, x.online, folderKinds.offered.includes(x.id)].join(':')).join('|') : '')
   /** Counts what an offer would do, by the core's dry run (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`), once more after a moment when it fails. */
   function countOffer(x: Offer, again: boolean, live: () => boolean) {
@@ -580,7 +581,7 @@
       offersAt = key ? offerTop : ''
       if (!key) return
       const top = offerTop
-      const homes = catalog.sections.filter(x => (x.id === top || ui.merge[x.id] === top) && x.online && !folderKinds.offered.includes(x.id))
+      const homes = partsOf(catalog.sections, ui.merge, top).filter(x => x.online && !folderKinds.offered.includes(x.id))
       let gone = false
       const live = () => !gone
       Promise.all(homes.map(async s => ({ s, list: offerable(catalog, s, await api.suggestKinds(s.id)).sort((a, b) => natural(a.title, b.title)) })))
@@ -731,7 +732,7 @@
    * months in Photos are no folders on disk, so they have none. */
   function pathTip(s: Section, f: string[]): string | undefined {
     if (calendarIn(s, f)) return undefined
-    const homes = catalog.sections.filter(x => x.id === s.id || ui.merge[x.id] === s.id)
+    const homes = partsOf(catalog.sections, ui.merge, s.id)
     const paths = homes.flatMap(h => relsOf(h, f).map(rel => rel ? [h.path.replace(/[\\/]+$/, ''), ...rel.split('/')].join(h.path.includes('\\') ? '\\' : '/') : h.path))
     return paths.join('\n') || undefined
   }
@@ -1028,7 +1029,7 @@
   /** A Section's hover: its path, and the Section it was split out of. */
   const secTip = (s: Section) => [pathTip(s, []), fromOf(s) && S.splitOutOf(fromOf(s)!.name), ...awayTips(s)].filter(Boolean).join('\n') || undefined
   /** Section `s` and the ones shown inside it whose drive is not connected. */
-  const awayOf = (s: Section) => catalog.sections.filter(x => (x.id === s.id || ui.merge[x.id] === s.id) && !x.online && !x.gone)
+  const awayOf = (s: Section) => partsOf(catalog.sections, ui.merge, s.id).filter(x => !x.online && !x.gone)
   const awayTips = (s: Section) => [...new Set(awayOf(s).map(x => x.id === s.id ? S.driveAway(x.drive) : S.partAway(x.name, x.drive)))]
   /** The hover of a Split-out Section's row or tile in the Section it came from. */
   const linkTip = (to: Section) => [to.name, secTip(to)].filter(Boolean).join('\n')

@@ -17,6 +17,7 @@
   import AskBox from './lib/AskBox.svelte'
   import Menu from './lib/Menu.svelte'
   import SectionSettings, { type FolderChange, type SectionChange } from './lib/SectionSettings.svelte'
+  import { shownIdOf } from './lib/inside'
   import { homesOf, kindAt, loadFolders, ownOf, setCaseDefault, setCaseKept } from './lib/folders.svelte'
   import ToastBox from './lib/ToastBox.svelte'
   import { hideError, hideToast, showError, showToast } from './lib/toast.svelte'
@@ -385,7 +386,7 @@
     }
   }
   /** The Section shown that a Section shows inside, or its own id (`decisions/2026/10/05/checked-folders-on-any-drive.md`). */
-  const shownOf = (s: Section) => (ui.merge[s.id] && catalog.sections.some(x => x.id === ui.merge[s.id]) ? ui.merge[s.id] : s.id)
+  const shownOf = (s: Section) => shownIdOf(catalog.sections, ui.merge, s.id)
   /** The same folder in the other Sections of a merged one, for the dry run. */
   const alsoOf = (o: { s: Section; f: string[]; rel: string }) => homesOf(catalog, shownOf(o.s), o.f).filter(p => p.home.id !== o.s.id || p.rel !== o.rel).map(p => ({ id: p.home.id, rel: p.rel }))
   type Own = { kind: Kind | null; views: Record<string, string> }
@@ -702,7 +703,7 @@
 {/if}
 {#if folderOpen}
   {#key keyIn(folderOpen.s.id, folderOpen.rel)}
-    <SectionSettings section={folderOpen.s} shown={catalog.sections.find(x => x.id === ui.merge[folderOpen!.s.id]) ?? folderOpen.s} {catalog} folder={{ f: folderOpen.f, rel: folderOpen.rel, also: alsoOf(folderOpen) }} reading={!!reading}
+    <SectionSettings section={folderOpen.s} shown={catalog.sections.find(x => x.id === shownOf(folderOpen!.s)) ?? folderOpen.s} {catalog} folder={{ f: folderOpen.f, rel: folderOpen.rel, also: alsoOf(folderOpen) }} reading={!!reading}
       onfolder={c => folderOpen && applyFolder(folderOpen.s, folderOpen.f, folderOpen.rel, c)} onsplit={(k, v) => folderOpen && makeSection(folderOpen.s, folderOpen.rel, k, v)} onclose={() => (folderOpen = null)} />
   {/key}
 {/if}

@@ -5,6 +5,7 @@
 import type { Catalog, Drive, FolderSetting, Kind, Section, Settings, Suggestion, Work } from './api'
 import { keyIn, place } from './api'
 import { diskOf, relsOf } from './rels'
+import { partsOf, shownIdOf } from './inside'
 import { ui } from './ui.svelte'
 import { LEVELS, viewIn, type LevelId } from './views'
 
@@ -42,9 +43,7 @@ export const relOf = (home: Section, f: string[]): string | undefined => relsOf(
  * merged Section is one folder on each drive, one title can be two folders, and a setting
  * goes to all of them. */
 export function homesOf(catalog: Catalog, shown: string, f: string[]): { home: Section; rel: string }[] {
-  return catalog.sections.filter(x => x.id === shown || ui.merge[x.id] === shown)
-    .sort((a, b) => Number(b.id === shown) - Number(a.id === shown))
-    .flatMap(h => relsOf(h, f).map(rel => ({ home: h, rel })))
+  return partsOf(catalog.sections, ui.merge, shown).flatMap(h => relsOf(h, f).map(rel => ({ home: h, rel })))
 }
 /** The first of `homesOf`: the one whose setting the folder's menu and dialog show. */
 export const homeOf = (catalog: Catalog, s: Section, f: string[]) => homesOf(catalog, s.id, f)[0] as { home: Section; rel: string } | undefined
@@ -153,8 +152,6 @@ export function topFoldersOf(s: Section): { name: string; files: number }[] {
  * with it (Show inside) is one folder on screen, so it is not offered, as Folder settings cannot
  * make it a Section either. */
 export function offerable(catalog: Catalog, s: Section, list: Suggestion[]): Suggestion[] {
-  const into = ui.merge[s.id]
-  const top = into && catalog.sections.some(x => x.id === into) ? into : s.id
-  const all = catalog.sections.filter(x => x.id !== s.id && (x.id === top || ui.merge[x.id] === top))
+  const all = partsOf(catalog.sections, ui.merge, shownIdOf(catalog.sections, ui.merge, s.id)).filter(x => x.id !== s.id)
   return list.filter(x => !all.some(h => topFoldersOf(h).some(t => t.name.toLowerCase() === x.rel.toLowerCase()) || relsOf(h, [x.title]).length > 0))
 }

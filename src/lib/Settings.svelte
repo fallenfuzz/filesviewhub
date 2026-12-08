@@ -10,6 +10,7 @@
   import Licences from './Licences.svelte'
   import ProgramsView from './ProgramsView.svelte'
   import { loadUi, saveUi, ui } from './ui.svelte'
+  import { insideOf } from './inside'
   import { menuOpen, openMenu } from './menus.svelte'
   import Icon from './Icon.svelte'
   import { ask } from './ask.svelte'
@@ -229,7 +230,7 @@
           {@const off = !s.online && !s.gone}
           <div class="place sec" class:off>
             <div><b dir="auto">{s.name}</b><span class="muted" dir="auto">{s.path}</span>{#if off}<span class="away">{S.driveAway(s.drive)}</span>{/if}
-              <span class="muted">{S.kindShown(KINDS[s.kind].name, s.guessed)}{s.split_from ? ` · ${S.splitOutOf(catalog.sections.find(t => t.id === s.split_from)?.name ?? '')}` : ''}{ui.merge[s.id] ? ` · ${S.shownInside(catalog.sections.find(t => t.id === ui.merge[s.id])?.name ?? '')}` : ''}</span></div>
+              <span class="muted">{S.kindShown(KINDS[s.kind].name, s.guessed)}{s.split_from ? ` · ${S.splitOutOf(catalog.sections.find(t => t.id === s.split_from)?.name ?? '')}` : ''}{insideOf(catalog.sections, ui.merge, s.id) ? ` · ${S.shownInside(catalog.sections.find(t => t.id === insideOf(catalog.sections, ui.merge, s.id))?.name ?? '')}` : ''}</span></div>
             <span></span>
             <button class="btn" aria-label={S.sectionSettingsFor(s.name)} disabled={!s.scanned_at} onclick={() => onsection(s)}>{S.sectionSettingsBtn}</button>
           </div>

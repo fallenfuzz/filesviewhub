@@ -32,6 +32,19 @@ own name, colour, kind and views) and its Works belong to it alone; the Section 
 the folder as a link to it. It can be put back, keeping its kind and views.
 _Avoid_: subsection, child Section, nested Section
 
+**Show inside**:
+A Section's setting that lists its Works and files with another Section's, under the other one's
+name; the two are then one shown Section, a merged Section. A Section that others show inside
+stays its own, so no Section is two steps inside another: a setting naming one that itself shows
+inside another, or one not in the catalog, is ignored. A Split-out Section cannot show inside a
+Section it came from. The rule is `src/lib/inside.ts`.
+_Avoid_: nest, group, combine
+
+**Shown Section**:
+A Section as the person sees it: one on its own, or one with the Sections shown inside it. Its
+own Section is its first part; the folders, Works and files of every part list together.
+_Avoid_: view, page
+
 **Section kind**:
 How a Section makes Works from its files: Courses, Books and documents, Collections, Videos and
 files, or Photos. Every Section has exactly one.
