@@ -197,7 +197,7 @@
   const onHome = $derived(TABS.some(([t]) => t === view.t))
 
   // Merged Sections show as one (`decisions/2026/10/05/checked-folders-on-any-drive.md`): the Works and files of each, under the first one's name.
-  const sections = $derived(shownSections(catalog, ui.merge, marks))
+  const sections = $derived(shownSections(catalog, ui.merge, () => marks))
   /** A Work's thumbnail, or a copy's when its own is not made (its drive was never connected). */
   const thumbOf = (w: Work) => thumbs[w.id] ?? w.copies?.map(c => thumbs[c]).find(Boolean)
   /** Choose a cover… for a Work and its copies, or for a folder tile (`decisions/2026/10/22/covers-are-chosen-never-fetched-by-themselves.md`). */

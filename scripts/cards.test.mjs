@@ -22,7 +22,7 @@ test('a Section shown inside another lists its Works with that one, one card per
   const a = section(D, [course(D, 'Songs'), file(D, 'Zoo')], { unlisted: [{ rel: 'x.txt' }] })
   const b = section(E, [course(E, 'Songs'), file(E, 'Apes'), course(E, 'Big', { size: 99 })], { online: false, unlisted: [{ rel: 'y.txt' }] })
   const books = section(K, [file(K, 'Atlas')])
-  const shown = c.shownSections({ sections: [a, b, books] }, { [E]: D }, marks())
+  const shown = c.shownSections({ sections: [a, b, books] }, { [E]: D }, () => marks())
   assert.deepEqual(shown.map(s => s.id), [D, K])
   const kids = shown[0]
   assert.equal(kids.name, 'Kids')
@@ -39,19 +39,19 @@ test('a Section shown inside another lists its Works with that one, one card per
 test('the copy with the newest Mark is the card, opened from a connected drive', () => {
   const a = section(D, [course(D, 'Songs', { path: 'D' })], { online: false })
   const b = section(E, [course(E, 'Songs', { path: 'E' })])
-  const [kids] = c.shownSections({ sections: [a, b] }, { [E]: D }, marks({ [D + '/Songs/']: { m: 'next', at: 1 } }))
+  const [kids] = c.shownSections({ sections: [a, b] }, { [E]: D }, () => marks({ [D + '/Songs/']: { m: 'next', at: 1 } }))
   assert.equal(kids.works.length, 1)
   assert.equal(kids.works[0].id, `${D}/Songs/`)
   assert.equal(kids.works[0].path, 'E')
   assert.equal(kids.online, true)
   // A different file at the same place stays a card of its own.
   const big = section(E, [course(E, 'Songs', { size: 31 })])
-  assert.equal(c.shownSections({ sections: [a, big] }, { [E]: D }, marks())[0].works.length, 2)
+  assert.equal(c.shownSections({ sections: [a, big] }, { [E]: D }, () => marks())[0].works.length, 2)
 })
 
 test('a merge into a Section that shows inside another is ignored: it shows on its own', () => {
   const a = section(D, [file(D, 'A')]), b = section(E, [file(E, 'B')]), k = section(K, [file(K, 'K')])
-  const shown = c.shownSections({ sections: [a, b, k] }, { [E]: D, [K]: E }, marks())
+  const shown = c.shownSections({ sections: [a, b, k] }, { [E]: D, [K]: E }, () => marks())
   assert.deepEqual(shown.map(s => [s.id, s.works.map(w => w.title)]), [[D, ['A', 'B']], [K, ['K']]])
 })
 
@@ -78,8 +78,9 @@ test('In progress: some items ticked and no Done mark, the latest Tick first', (
   })
   assert.deepEqual(titles(c.homeList(all, m, 'progress', none)), ['Clocks', 'Songs'])
   assert.equal(c.lastTick(kids.works.find(w => w.title === 'Clocks'), m), 6)
-  // Every item ticked: it stays until it is marked Done.
-  assert.equal(c.lastTick(kids.works.find(w => w.title === 'Clocks'), m) >= 0, true)
+  // Every item ticked (Clocks) stays until it is marked Done; then it leaves.
+  const doneToo = marks({ [`${D}/Clocks/`]: { m: 'done', at: 7 } }, m.ticks)
+  assert.equal(c.lastTick(kids.works.find(w => w.title === 'Clocks'), doneToo), -1)
   assert.equal(c.lastTick(kids.works.find(w => w.title === 'Shapes'), m), -1)
   assert.equal(c.lastTick(kids.works.find(w => w.title === 'Shapes'), m, false), 9)
   assert.deepEqual(c.homeCounts(all, m), { next: 0, done: 1, progress: 2 })
@@ -117,4 +118,7 @@ test('a search ranks title matches first, then reading order, and ignores the or
   const every = c.cardsIn([lib])
   const r = c.shownCards(every, every, marks(), { ...none, query: 'birds' }, () => assert.fail('no sort on a search'))
   assert.deepEqual(titles(r), ['Birds of Prey', 'Atlas of Birds', 'Owls'])
+  // Equal scores keep reading order, whatever order the list came in.
+  const back = c.shownCards([...every].reverse(), every, marks(), { ...none, query: 'birds' }, l => l)
+  assert.deepEqual(titles(back), ['Birds of Prey', 'Atlas of Birds', 'Owls'])
 })

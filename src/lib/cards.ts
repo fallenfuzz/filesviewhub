@@ -16,8 +16,9 @@ export const RECENT = 60
 
 /** The shown Sections (`decisions/2026/10/05/checked-folders-on-any-drive.md`), in the catalog's
  * order: each Section on its own, or with the Works, files and links of those shown inside it,
- * under its own name. */
-export function shownSections(catalog: Catalog, inside: Inside, marks: Marks): Section[] {
+ * under its own name. `marks` is read only for copies of one Work on two drives, so a Mark set
+ * elsewhere does not make the list again. */
+export function shownSections(catalog: Catalog, inside: Inside, marks: () => Marks): Section[] {
   const cs = catalog.sections
   return cs.filter(s => !insideOf(cs, inside, s.id)).map(s => {
     const more = partsOf(cs, inside, s.id).slice(1)
@@ -31,7 +32,7 @@ export function shownSections(catalog: Catalog, inside: Inside, marks: Marks): S
  * newest Mark, else the first Section's, so a Mark or Tick set on the card lands where it did; it
  * shows the Ticks of every copy, and opens the copy on a connected drive. A different file at the
  * same place stays a card of its own, with its drive shown. */
-function joined(home: Section[], marks: Marks): Work[] {
+function joined(home: Section[], marks: () => Marks): Work[] {
   const at = new Map<string, { w: Work; s: Section }[]>()
   for (const s of home) for (const w of s.works) {
     const k = relIn(w.id, s.id)
@@ -45,7 +46,7 @@ function joined(home: Section[], marks: Marks): Work[] {
     for (const c of bySize.values()) {
       const drives = [...new Set(c.map(x => x.s.drive))]
       if (c.length === 1) { out.push({ ...c[0].w, drives }); continue }
-      const id = keptOf(c.map(x => x.w.id), marks)
+      const id = keptOf(c.map(x => x.w.id), marks())
       const keep = c.find(x => x.w.id === id)!
       const open = keep.s.online ? keep : c.find(x => x.s.online) ?? keep
       out.push({ ...open.w, id: keep.w.id, drives, copies: c.filter(x => x !== keep).map(x => x.w.id) })
@@ -97,7 +98,8 @@ export function homeList(all: Card[], marks: Marks, t: HomeList, f: Pick<Filters
   if (t === 'progress')
     return newestFirst(all.map(x => ({ x, t: f.pinned.get(x.w.id) ?? lastTick(x.w, marks) })).filter(r => r.t >= 0 || f.sticky.has(r.x.w.id)))
   if (t === 'added') return [...all].sort((a, b) => b.w.added - a.w.added).slice(0, RECENT)
-  return newestFirst(all.map(x => ({ x, t: openedAt(x.w, marks) })).filter(r => r.t > 0)).slice(0, RECENT)
+  if (t === 'opened') return newestFirst(all.map(x => ({ x, t: openedAt(x.w, marks) })).filter(r => r.t > 0)).slice(0, RECENT)
+  return []
 }
 
 /** Each card's place in reading order, kept per list of cards: the tiebreak of a search. */

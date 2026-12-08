@@ -20,7 +20,7 @@
   import { api, COLORS, natural, place, type Catalog, type KindPreview, type Section } from './api'
   import { KINDS, S } from './strings'
   import { ui } from './ui.svelte'
-  import { holdsOthers, placesFor } from './inside'
+  import { holdsOthers, insideOf, placesFor } from './inside'
   import { LEVELS, viewIn, type Level } from './views'
   import { openMenu, menuOpen } from './menus.svelte'
   import { kindFrom, offerable, ownOf, topFoldersOf, viewFrom, yearLike } from './folders.svelte'
@@ -75,7 +75,10 @@
   const had = own ? own.views : { ...(ui.views[s.id] ?? {}) }
   let name = $state(s.name)
   let pick = $state<Kind | null>(was)
-  let merge = $state(ui.merge[s.id] ?? '')
+  /** The Section it shows inside: the setting as applied, so an ignored one shows as its own. */
+  // svelte-ignore state_referenced_locally
+  const mergeWas = insideOf(catalog.sections, ui.merge, s.id)
+  let merge = $state(mergeWas)
   let previews = $state<Record<string, KindPreview>>({})
   let error = $state('')
   const key = (k: Kind | null) => k ?? ''
@@ -104,7 +107,7 @@
   const refold = $derived(Object.keys(fchanged).length > 0)
   const renamed = $derived(!fd && name.trim() !== s.name)
   const rekind = $derived(pick !== was)
-  const remerge = $derived(!fd && merge !== (ui.merge[s.id] ?? ''))
+  const remerge = $derived(!fd && merge !== mergeWas)
   /** A folder's own pick at a level, '' for Same as: one its kind does not offer is none. */
   const ownIn = (p: Record<string, string>, l: Level) => (p[l.id] && l.views.includes(p[l.id]) ? p[l.id] : '')
   /** What a level of the folder shows when it has no pick of its own. */
