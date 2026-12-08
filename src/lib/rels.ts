@@ -1,6 +1,6 @@
 // Where the folders shown in a Section are on disk: titles drop numbers and marks, so a folder
-// shown is found by the Works and unlisted files under it. Kept apart from folders.svelte.ts,
-// with no runes, so `npm test` can load it (scripts/folders.test.mjs).
+// shown is found by the Works and unlisted files under it. No runes, so `npm test` can load it
+// (scripts/folders.test.mjs).
 import type { Section, Work } from './api'
 import { eventPlace, relIn } from './api'
 

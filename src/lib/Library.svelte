@@ -27,8 +27,8 @@
   import { showError, showToast } from './toast.svelte'
   import { api, COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, tickable, tickKeys, keptOf, ticksOf } from './api'
   import { KINDS, S } from './strings'
-  import { saveUi, ui } from './ui.svelte'
-  import { LEVELS, picksFor, setViews, viewOf } from './views'
+  import { saveUi, setViews, ui } from './ui.svelte'
+  import { LEVELS, picksFor, viewOf } from './views'
   import { byPlace, matchesFile, score, words } from './search'
   import { firstWay, readSort, sortWorks, writeSort, type Sort, type SortBy } from './sort'
   import Card from './Card.svelte'
@@ -368,7 +368,7 @@
   const spot = $derived(section && folder.length && !calTop && !inCalendar ? homeOf(catalog, section, folder) : undefined)
   /** What the open folder shows inside: its own view, the nearest folder's above, or the Section's. */
   const folderFrom = $derived(section && spot ? viewFrom(spot.home, spot.rel, 'folder', folder, true, kindAt(spot.home, spot.rel), section) : undefined)
-  const folderView = $derived(!section ? '' : folderFrom ? folderFrom.view : viewOf(section, 'folder'))
+  const folderView = $derived(!section ? '' : folderFrom ? folderFrom.view : viewOf(ui.views, section, 'folder'))
   const flat = $derived(folderView === 'flat')
   /** The Folder tiles view: subfolders as tiles, as Home's Your folders. */
   const folderTiles = $derived(folderView === 'tiles')

@@ -1,11 +1,13 @@
 // The view levels of each Section kind and the views each level offers. The view picked is
-// kept per Section and level in `ui.views`; a missing one is the level's first view, its default.
+// kept per Section and level in settings.json (`ui.views`); a missing one is the level's first
+// view, its default. A plain module: the picks are passed in.
 // Only views the app draws are listed: a new view goes in here when it is built.
 import type { Kind, Section } from './api'
-import { ui } from './ui.svelte'
 
 export type LevelId = 'section' | 'folder' | 'work' | 'years' | 'year' | 'month' | 'day'
 export interface Level { id: LevelId; views: string[] }
+/** The views picked, by Section or folder key, then by level. */
+export type Picks = Record<string, Record<string, string>>
 
 const section: Level = { id: 'section', views: ['cards'] }
 const folder: Level = { id: 'folder', views: ['rows', 'tiles', 'flat'] }
@@ -25,19 +27,13 @@ export const viewIn = (picks: Record<string, string> | undefined, l: Level) => {
   return v && l.views.includes(v) ? v : l.views[0]
 }
 
-/** The view a Section shows at a level; '' when its kind has no such level. */
-export function viewOf(s: Section, level: LevelId) {
+/** The view a Section shows at a level with the views picked, `views`; '' when its kind has no such level. */
+export function viewOf(views: Picks, s: Section, level: LevelId) {
   const l = LEVELS[s.kind].find(x => x.id === level)
-  return l ? viewIn(ui.views[s.id], l) : ''
+  return l ? viewIn(views[s.id], l) : ''
 }
 
 /** Keeps only the picks that differ from a default of `kind`'s levels. */
 export function picksFor(kind: Kind, picks: Record<string, string>) {
   return Object.fromEntries(LEVELS[kind].map(l => [l.id, viewIn(picks, l)] as const).filter(([id, v]) => v !== LEVELS[kind].find(l => l.id === id)!.views[0]))
-}
-
-/** Puts a Section's picks in `ui.views`; none leaves no entry. The caller saves. */
-export function setViews(id: string, picks: Record<string, string>) {
-  if (Object.keys(picks).length) ui.views[id] = { ...picks }
-  else delete ui.views[id]
 }

@@ -44,3 +44,9 @@ export function adoptFolders(ids: string[]) {
   for (const id of ids) ui.views[id] = { ...ui.views[id], folder: 'flat' }
   return true
 }
+
+/** Puts a Section's picks in `ui.views`; none leaves no entry. The caller saves. */
+export function setViews(id: string, picks: Record<string, string>) {
+  if (Object.keys(picks).length) ui.views[id] = { ...picks }
+  else delete ui.views[id]
+}
