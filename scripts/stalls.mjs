@@ -5,8 +5,9 @@
 // A reload of the page ends the recording. Work run from DevTools itself is not counted.
 const what = process.argv[2]
 const js = {
-  start: `window.__fvhStalls = []; new PerformanceObserver(l => l.getEntries().forEach(e =>
-    __fvhStalls.push(Math.round(e.duration)))).observe({ type: 'longtask' }); 'recording'`,
+  // A start again on the same page ends the last recording, so no long task is counted twice.
+  start: `window.__fvhObs?.disconnect(); window.__fvhStalls = []; window.__fvhObs = new PerformanceObserver(l =>
+    l.getEntries().forEach(e => __fvhStalls.push(Math.round(e.duration)))); __fvhObs.observe({ type: 'longtask' }); 'recording'`,
   report: `window.__fvhStalls ? JSON.stringify({ longest: Math.max(0, ...__fvhStalls),
     count: __fvhStalls.length, total: __fvhStalls.reduce((a, b) => a + b, 0) })
     : 'not recording: run start first (a reload ends it)'`,
