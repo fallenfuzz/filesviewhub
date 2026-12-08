@@ -36,8 +36,8 @@ _Avoid_: subsection, child Section, nested Section
 A Section's setting that lists its Works and files with another Section's, under the other one's
 name; the two are then one shown Section, a merged Section. A Section that others show inside
 stays its own, so no Section is two steps inside another: a setting naming a Section whose own
-setting names another, or one not in the catalog, is ignored. A Split-out Section cannot show inside a
-Section it came from. The rule is `src/lib/inside.ts`.
+setting names another, or one not in the catalog, is ignored. Show inside never offers a Split-out
+Section a Section it came from. The rule is `src/lib/inside.ts`.
 _Avoid_: nest, group, combine
 
 **Shown Section**:

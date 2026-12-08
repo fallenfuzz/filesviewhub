@@ -75,7 +75,8 @@
   const had = own ? own.views : { ...(ui.views[s.id] ?? {}) }
   let name = $state(s.name)
   let pick = $state<Kind | null>(was)
-  /** The Section it shows inside: the setting as applied, so an ignored one shows as its own. */
+  /** The Section it shows inside: the setting as applied, so an ignored one shows as its own; any
+   * change applied writes the choice over an ignored setting, so a loop of two can be undone. */
   // svelte-ignore state_referenced_locally
   const mergeWas = insideOf(catalog.sections, ui.merge, s.id)
   let merge = $state(mergeWas)
@@ -173,7 +174,7 @@
   }
   function apply() {
     if (fd) onfolder?.({ kind: pick, rekind })
-    else onapply?.({ name: name.trim(), kind: pick, merge, folders: fchanged, renamed, rekind, remerge })
+    else onapply?.({ name: name.trim(), kind: pick, merge, folders: fchanged, renamed, rekind, remerge: remerge || (!fd && merge !== (ui.merge[s.id] ?? '')) })
     close()
   }
   /** A Photos Section's top-level folder as a Section of its own, with its kind and views. */

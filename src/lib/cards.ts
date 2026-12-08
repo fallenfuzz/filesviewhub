@@ -137,6 +137,7 @@ export function homeCounts(all: Card[], marks: Marks) {
 /** The `n` newest cards by date added, in one pass over all of them. */
 export function newestOf(all: Card[], n: number): Card[] {
   const top: Card[] = []
+  if (n <= 0) return top
   for (const x of all) {
     if (top.length === n && x.w.added <= top[n - 1].w.added) continue
     let i = top.length
