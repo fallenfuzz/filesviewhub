@@ -75,8 +75,8 @@ Linux ships as an AppImage.
   plugin's setup and the logger that holds what is logged before the log starts; `keeper.rs` the
   catalog, the settings and every change to the catalog; `lib.rs` commands.
 - `src/` (Svelte UI): the view levels of each kind and the views built in `lib/views.ts`; the
-  cards' order in `lib/sort.ts`; each folder's own kind and views in
-  `lib/folders.ts` (its store `lib/folders.svelte.ts`); which Section shows inside which in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
+  cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
+  views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
   folders with their Works and files in `lib/tree.ts` (one pass per Section; checked by
   `scripts/tree.test.mjs`); the catalog's parts made whole in `lib/packed.ts` (checked against
   `scripts/packed.fixture.json`, which the Rust tests write); their made-up samples in

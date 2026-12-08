@@ -25,11 +25,11 @@
   import { SvelteSet } from 'svelte/reactivity'
   import type { Catalog, Detail, Item, KindPreview, LastMove, Marks, MoveScope, PhotoPlace, Reason, Section, Suggestion, Tab, Thumb, Unlisted, Work, CoverTarget } from './api'
   import { showError, showToast } from './toast.svelte'
-  import { api, COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, tickable, tickKeys, keptOf, ticksOf } from './api'
+  import { api, COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './api'
   import { KINDS, S } from './strings'
   import { saveUi, setViews, ui } from './ui.svelte'
   import { LEVELS, picksFor, viewOf } from './views'
-  import { byPlace, matchesFile, score, words } from './search'
+  import { matchesFile, score, words } from './search'
   import { firstWay, readSort, sortWorks, writeSort, type Sort, type SortBy } from './sort'
   import Card from './Card.svelte'
   import FolderTile from './FolderTile.svelte'
@@ -42,7 +42,8 @@
   import { closeMenu, menuOpen, openMenu, type MenuItem } from './menus.svelte'
   import { diskOf as diskRel, folderKinds, homeOf, homesOf, kindAt, loadFolders, othersOf, offerable, ownEvent, ownOf, photoFolderOf, relsOf, viewFrom } from './folders.svelte'
   import { sectionOf } from './orphans'
-  import { insideOf, partsOf, shownIdOf } from './inside'
+  import { partsOf, shownIdOf } from './inside'
+  import { cardsIn, homeCounts, homeList, lastTick as lastTickOf, newestOf, openedAt as openedAtOf, passes as passesOf, shownCards, shownSections, type Card as Shown, type Filters } from './cards'
   import { Tree, type Sub } from './tree'
 
   let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, onputback, onoffer, onagain }: {
@@ -192,61 +193,18 @@
   export const home = () => { medium = ''; list('next') }
   /** Home's tabs: the lists by Mark, the newest Works and those opened last, under one rail button. */
   const TABS = [['next', S.nextUp], ['progress', S.inProgress], ['done', S.done], ['added', S.recentlyAdded], ['opened', S.recentlyOpened]] as const
-  /** When a Work, or a copy of it on another drive, was last opened from the app; 0 for never. */
-  function openedAt(w: Work) {
-    const o = marks.opened
-    if (!o) return 0
-    let t = o[w.id] ?? 0
-    for (const c of w.copies ?? []) t = Math.max(t, o[c] ?? 0)
-    return t
-  }
+  const openedAt = (w: Work) => openedAtOf(w, marks)
   const onHome = $derived(TABS.some(([t]) => t === view.t))
 
   // Merged Sections show as one (`decisions/2026/10/05/checked-folders-on-any-drive.md`): the Works and files of each, under the first one's name.
-  const sections = $derived.by(() => {
-    const cs = catalog.sections
-    return cs.filter(s => !insideOf(cs, ui.merge, s.id)).map(s => {
-      const more = partsOf(cs, ui.merge, s.id).slice(1)
-      return more.length ? { ...s, online: s.online || more.some(m => m.online), works: joined([s, ...more]),
-        unlisted: [...s.unlisted ?? [], ...more.flatMap(m => m.unlisted ?? [])], links: [...s.links ?? [], ...more.flatMap(m => m.links ?? [])] } : s
-    })
-  })
-  /** The Works of merged Sections, the first one's first. Copies of one Work, at the same place
-   * with the same size, are one card on both drives. It keeps the id of the copy with the newest
-   * Mark, else the first Section's, so a Mark or Tick set on the card lands where it did; it shows
-   * the Ticks of every copy, and opens the copy on a connected drive. A different
-   * file at the same place stays a card of its own, with its drive shown. */
-  function joined(home: Section[]): Work[] {
-    const at = new Map<string, { w: Work; s: Section }[]>()
-    for (const s of home) for (const w of s.works) {
-      const k = relIn(w.id, s.id)
-      at.set(k, [...(at.get(k) ?? []), { w, s }])
-    }
-    const out: Work[] = []
-    for (const here of at.values()) {
-      if (here.length === 1) { out.push(here[0].w); continue }
-      const bySize = new Map<number, typeof here>()
-      for (const x of here) bySize.set(x.w.size, [...(bySize.get(x.w.size) ?? []), x])
-      for (const c of bySize.values()) {
-        const drives = [...new Set(c.map(x => x.s.drive))]
-        if (c.length === 1) { out.push({ ...c[0].w, drives }); continue }
-        const id = keptOf(c.map(x => x.w.id), marks)
-        const keep = c.find(x => x.w.id === id)!
-        const open = keep.s.online ? keep : c.find(x => x.s.online) ?? keep
-        out.push({ ...open.w, id: keep.w.id, drives, copies: c.filter(x => x !== keep).map(x => x.w.id) })
-      }
-    }
-    return out.sort(byPlace)
-  }
+  const sections = $derived(shownSections(catalog, ui.merge, marks))
   /** A Work's thumbnail, or a copy's when its own is not made (its drive was never connected). */
   const thumbOf = (w: Work) => thumbs[w.id] ?? w.copies?.map(c => thumbs[c]).find(Boolean)
   /** Choose a cover… for a Work and its copies, or for a folder tile (`decisions/2026/10/22/covers-are-chosen-never-fetched-by-themselves.md`). */
   const coverOfWork = (w: Work): CoverTarget => ({ ids: [w.id, ...w.copies ?? []], name: w.title })
   const coverOfFolder = (s: Section, f: string[]): CoverTarget => ({ ids: [folderCoverId(s.id, f)], name: f.length ? place(f.at(-1)!) : s.name })
   const color = (s: Section) => COLORS[catalog.sections.findIndex(x => x.id === s.id) % COLORS.length]
-  const all = $derived(sections.flatMap(s => s.works.map(w => ({ w, s }))))
-  /** Each Work's place in reading order, Section by Section: the tiebreak of a search. */
-  const rank = $derived(new Map(all.map(({ w }, i) => [w, i])))
+  const all = $derived(cardsIn(sections))
   const unlistedAll = $derived(sections.flatMap(s => (s.unlisted ?? []).map(u => ({ u, s }))))
 
   $effect(() => {
@@ -269,16 +227,9 @@
   const filtered = $derived(!!(q || medium || markF))
 
   const under = (w: Work, f: string[]) => f.every((x, i) => w.folder[i] === x)
-  const passes = (w: Work) => (!medium || w.media.includes(medium)) && (!markF || marks.marks[w.id]?.m === markF || sticky.has(w.id))
-  /** In progress: a Work with some of its items ticked and no Done mark; one with every item
-   * ticked stays until it is marked Done. The time of its latest Tick, or -1 when it is not in
-   * progress; `done` false leaves the Done mark out. */
-  function lastTick(w: Work, done = true) {
-    const t = ticksOf(w, marks)
-    if (!t || (done && marks.marks[w.id]?.m === 'done') || !tickable(w)) return -1
-    const on = tickKeys(w).filter(k => k in t)
-    return on.length ? Math.max(...on.map(k => t[k] ?? 0)) : -1
-  }
+  const filters = $derived<Filters>({ medium, mark: markF, query: q, sticky, pinned })
+  const passes = (w: Work) => passesOf(w, marks, filters)
+  const lastTick = (w: Work, done = true) => lastTickOf(w, marks, done)
   /** A Photos Section's Folders with other things (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
   const others = $derived(section ? othersOf(section) : new Set<string>())
   /** In a Photos Section, a folder with another kind or split out as a Section is open, or one
@@ -466,27 +417,11 @@
       n ? S.nNext(n) : '', d ? S.nDone(d) : ''].filter(Boolean).join(' · ')
   }
 
-  type Shown = { w: Work; s: Section }
   const listed = $derived.by((): Shown[] => {
     // Search runs inside the folder shown, or everywhere from the lists.
-    let base: Shown[]
     if (view.t === 'unlisted') return []
-    if (view.t === 'section') base = section ? own.map(w => ({ w, s: section })) : []
-    else if (q) base = all
-    else if (view.t === 'next' || view.t === 'done') {
-      const m = view.t
-      base = all.filter(({ w }) => marks.marks[w.id]?.m === m || sticky.has(w.id))
-        .map(x => ({ x, t: pinned.get(x.w.id) ?? marks.marks[x.w.id]?.at ?? 0 })).sort((a, b) => b.t - a.t).map(r => r.x)
-    } else if (view.t === 'progress') {
-      base = all.map(x => ({ x, t: pinned.get(x.w.id) ?? lastTick(x.w) })).filter(r => r.t >= 0 || sticky.has(r.x.w.id))
-        .sort((a, b) => b.t - a.t).map(r => r.x)
-    } else if (view.t === 'added') base = [...all].sort((a, b) => b.w.added - a.w.added).slice(0, 60)
-    else if (view.t === 'opened') base = all.map(x => ({ x, t: openedAt(x.w) })).filter(r => r.t > 0).sort((a, b) => b.t - a.t).slice(0, 60).map(r => r.x)
-    else base = []
-    const f = base.filter(({ w }) => passes(w))
-    if (!q) return sorted(f, x => x.w)
-    return f.map(x => ({ x, r: score(x.w, ws) })).filter(r => r.r > 0)
-      .sort((a, b) => b.r - a.r || rank.get(a.x.w)! - rank.get(b.x.w)!).map(r => r.x)
+    const base = view.t === 'section' ? (section ? own.map(w => ({ w, s: section })) : []) : q ? all : homeList(all, marks, view.t, filters)
+    return shownCards(base, all, marks, filters, l => sorted(l, x => x.w))
   })
   const shown = $derived(listed.slice(0, limit))
   // Unlisted files: their own view, of every Section or of one Section or folder, and in place
@@ -536,9 +471,7 @@
     return shaped.filter(w => w.media[0] === 'Reading').length * 2 > shaped.length
   })
   const counts = $derived({
-    next: all.filter(({ w }) => marks.marks[w.id]?.m === 'next').length,
-    done: all.filter(({ w }) => marks.marks[w.id]?.m === 'done').length,
-    progress: all.filter(({ w }) => lastTick(w) >= 0).length,
+    ...homeCounts(all, marks),
     unlisted: unlistedAll.length,
   })
   const inFolder = $derived(view.t === 'section' && !!section)
@@ -608,15 +541,7 @@
   /** The newest Works, in one pass over all of them; `recent` is as many as fill one row of the grid. */
   const newest = $derived.by((): Shown[] => {
     if (!bareNext) return []
-    const n = 24, top: Shown[] = []
-    for (const x of all) {
-      if (top.length === n && x.w.added <= top[n - 1].w.added) continue
-      let i = top.length
-      while (i > 0 && top[i - 1].w.added < x.w.added) i--
-      top.splice(i, 0, x)
-      if (top.length > n) top.pop()
-    }
-    return top
+    return newestOf(all, 24)
   })
   const recent = $derived(newest.slice(0, ui.size === 'compact' ? 6 : recentCols))
   /** A Photos Section or Photos folder: its Works are events, which take no Mark (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`). */
