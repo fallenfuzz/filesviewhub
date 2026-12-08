@@ -164,3 +164,9 @@ A Mark or Tick whose Work or item no longer exists in its Section, usually after
 Never matched automatically: the app suggests Works of the same name in the same
 Section, the app also finds Works in that Section by part of a new name, and the person picks one
 to move the Mark and its Ticks to, or re-marks by hand.
+
+**Keeper**:
+The part of the app's core (`src-tauri/src/keeper.rs`) that holds the catalog and the settings and
+makes every change to the catalog: a read, forget, rename, split out, put back, a Drive marked not
+connected. Reads asked for at once wait their turn, first come first served.
+_Avoid_: store, manager, scanner

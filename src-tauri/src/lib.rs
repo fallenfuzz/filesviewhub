@@ -2,6 +2,7 @@ mod chosen;
 mod covers;
 mod details;
 mod drives;
+mod keeper;
 mod logs;
 mod moves;
 mod packed;
@@ -47,16 +48,11 @@ pub fn pdf_helper(args: &[String]) -> i32 {
 }
 
 struct AppState {
-    settings: Mutex<Settings>,
-    /// Held while the catalog is saved (`save_catalog`): a command that takes it runs off the
-    /// main thread, `#[tauri::command(async)]`, so the window never waits for a save.
-    catalog: Mutex<Catalog>,
-    /// Raised, under the catalog's lock, each time its Works change: a part the page asks for
-    /// names the catalog it began with.
-    catalog_stamp: std::sync::atomic::AtomicU64,
+    /// The catalog and the settings. A command that takes the catalog (`with_catalog`) or changes
+    /// it can wait for its save, about 1 s, so it runs off the main thread,
+    /// `#[tauri::command(async)]`, and the window never waits.
+    keeper: Arc<keeper::Keeper>,
     marks: Mutex<Marks>,
-    /// One scan at a time.
-    scanning: std::sync::atomic::AtomicBool,
     /// Section settings' previews: a preview started before the last `stop_preview` ends early.
     preview_gen: std::sync::atomic::AtomicU64,
     thumbs: Arc<Thumbs>,
@@ -67,6 +63,37 @@ struct AppState {
     review: Mutex<Option<serde_json::Value>>,
     /// Held while the Review window is looked for and made, so two quick requests make one window.
     review_window: Mutex<()>,
+}
+
+/// The app, for the events the Keeper's workers send; set as the app starts.
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// What the Keeper tells: the page's read events and the thumbnails', details' and shots' plans.
+struct AppWorkers {
+    thumbs: Arc<Thumbs>,
+    details: Arc<details::Details>,
+    shots: Arc<shots::Shots>,
+}
+
+impl keeper::Workers for AppWorkers {
+    fn cache(&self) -> PathBuf {
+        self.thumbs.dir()
+    }
+    fn progress(&self, section: &str, files: usize) {
+        if let Some(app) = APP.get() {
+            let _ = app.emit("scan-progress", Progress { section: section.into(), files });
+        }
+    }
+    fn kinds_lost(&self, lost: Vec<(String, String)>) {
+        if let Some(app) = APP.get() {
+            let _ = app.emit("kinds-lost", lost);
+        }
+    }
+    fn changed(&self, cat: &Catalog) {
+        self.thumbs.plan(cat);
+        self.details.plan(cat);
+        self.shots.plan(cat);
+    }
 }
 
 fn err(e: impl ToString) -> String {
@@ -94,12 +121,12 @@ fn folders(path: String) -> Result<Vec<drives::Folder>, String> {
 
 #[tauri::command]
 fn settings(state: State<AppState>) -> Settings {
-    state.settings.lock().unwrap().clone()
+    state.keeper.settings().clone()
 }
 
 #[tauri::command]
 fn set_ui(state: State<AppState>, ui: serde_json::Value) -> Result<(), String> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     s.ui = ui;
     store::save(&store::settings_file(), &*s)
 }
@@ -114,7 +141,7 @@ struct Picked {
 #[tauri::command]
 fn picked(state: State<AppState>) -> Picked {
     let ds = drives::list();
-    let s = state.settings.lock().unwrap();
+    let s = state.keeper.settings();
     let mut p = Picked { checked: vec![], unchecked: vec![] };
     // A Split-out Section is no tick of its own: it is ticked as part of the folder holding it.
     for cf in s.folders.iter().filter(|f| !f.split) {
@@ -157,7 +184,7 @@ fn unticked_in(c: &str, unchecked: &[String]) -> Vec<String> {
 fn set_folders(state: State<AppState>, checked: Vec<String>, unchecked: Vec<String>) -> Result<Settings, String> {
     let ds = drives::list();
     let cache = state.thumbs.dir();
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     let mount = |p: &str| drives::mount_of(&ds, Path::new(p)).map(|d| d.path.clone());
     let mut folders = vec![];
     for c in top_ticks(&checked, &mount) {
@@ -226,33 +253,30 @@ fn catalog(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
 }
 
 fn heads_of(state: &AppState) -> Result<tauri::ipc::Response, String> {
-    let c = state.catalog.lock().unwrap();
-    let stamp = state.catalog_stamp.load(std::sync::atomic::Ordering::SeqCst);
-    Ok(tauri::ipc::Response::new(serde_json::to_string(&packed::heads(&c, stamp)).map_err(err)?))
+    let heads = state.keeper.with_catalog(|c, stamp| serde_json::to_string(&packed::heads(c, stamp))).map_err(err)?;
+    Ok(tauri::ipc::Response::new(heads))
 }
 
 /// The Works of Section `id` from `from`, `packed::PART` of them at most, packed; an error when
 /// the catalog is no longer the one numbered `stamp`.
 #[tauri::command(async)]
 fn catalog_part(state: State<AppState>, stamp: u64, id: String, from: usize) -> Result<tauri::ipc::Response, String> {
-    let c = state.catalog.lock().unwrap();
-    if state.catalog_stamp.load(std::sync::atomic::Ordering::SeqCst) != stamp {
-        return Err(CHANGED.into());
-    }
-    let part = packed::part(&c, &id, from).ok_or(CHANGED)?;
-    Ok(tauri::ipc::Response::new(serde_json::to_string(&part).map_err(err)?))
+    let part = state.keeper.with_catalog(|c, now| match packed::part(c, &id, from).filter(|_| now == stamp) {
+        Some(part) => serde_json::to_string(&part).map_err(err),
+        None => Err(CHANGED.into()),
+    })?;
+    Ok(tauri::ipc::Response::new(part))
 }
 
 /// The unlisted files of Section `id` from `from`, `packed::UNLISTED_PART` of them at most,
 /// packed; an error when the catalog is no longer the one numbered `stamp`.
 #[tauri::command(async)]
 fn catalog_unlisted(state: State<AppState>, stamp: u64, id: String, from: usize) -> Result<tauri::ipc::Response, String> {
-    let c = state.catalog.lock().unwrap();
-    if state.catalog_stamp.load(std::sync::atomic::Ordering::SeqCst) != stamp {
-        return Err(CHANGED.into());
-    }
-    let part = packed::unlisted_part(&c, &id, from).ok_or(CHANGED)?;
-    Ok(tauri::ipc::Response::new(serde_json::to_string(&part).map_err(err)?))
+    let part = state.keeper.with_catalog(|c, now| match packed::unlisted_part(c, &id, from).filter(|_| now == stamp) {
+        Some(part) => serde_json::to_string(&part).map_err(err),
+        None => Err(CHANGED.into()),
+    })?;
+    Ok(tauri::ipc::Response::new(part))
 }
 
 #[derive(Serialize, Clone)]
@@ -262,118 +286,13 @@ struct Progress {
 }
 
 /// Reads every checked folder again, or only the Section `only`, or only its folder `under`
-/// (folder titles from the Section down). A Section on a Drive that is not connected keeps what
-/// was read last time, shown as offline.
+/// (folder titles from the Section down), after any read asked for before it.
 #[tauri::command]
 async fn scan(app: AppHandle, only: Option<String>, under: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
-    let state = app.state::<AppState>();
-    use std::sync::atomic::Ordering;
-    if state.scanning.swap(true, Ordering::SeqCst) {
-        return Err("A scan is already running.".into());
-    }
-    struct Done<'a>(&'a std::sync::atomic::AtomicBool);
-    impl Drop for Done<'_> {
-        fn drop(&mut self) {
-            self.0.store(false, Ordering::SeqCst);
-        }
-    }
-    let _done = Done(&state.scanning);
-    // Each checked folder leaves out the Split-out Sections inside it, as it does an unticked folder (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
-    let (folders, kinds, gap) = {
-        let s = state.settings.lock().unwrap();
-        let folders = s.folders.iter().map(|f| s.as_read(f)).collect::<Vec<_>>();
-        (folders, s.folders.iter().map(|f| s.kinds_in(f)).collect::<Vec<_>>(), i64::from(s.photo_gap.max(1)) * 3600)
-    };
-    let old = state.catalog.lock().unwrap().clone();
-    let cache = state.thumbs.dir();
-    let app2 = app.clone();
-    let sections = tauri::async_runtime::spawn_blocking(move || {
-        let ds = drives::list();
-        let mut out = vec![];
-        let mine = [store::real(&store::data_dir()), store::real(&cache)];
-        for (cf, kinds) in folders.iter().zip(&kinds) {
-            let cf = &own_folders_left_out(cf, &ds, &mine);
-            if only.as_ref().is_some_and(|o| *o != cf.id()) && let Some(prev) = old.sections.iter().find(|s| s.id == cf.id()) {
-                out.push(prev.clone());
-                continue;
-            }
-            let name = cf.shown_name();
-            let _ = app2.emit("scan-progress", Progress { section: name.clone(), files: 0 });
-            let started = std::time::Instant::now();
-            let progress = |n: usize| {
-                let _ = app2.emit("scan-progress", Progress { section: name.clone(), files: n });
-            };
-            let prev = old.sections.iter().find(|s| s.id == cf.id());
-            let part = match (&under, prev) {
-                (Some(u), Some(p)) if !u.is_empty() => scan::scan_under(cf, &ds, p, u, kinds, Some(&cache), gap, &progress),
-                _ => None,
-            };
-            if let Some(sec) = part {
-                let u = under.as_deref().unwrap_or_default();
-                log::info!("read {} again in {}: {} Works in {:.1} s{}", u.join(" / "), sec.path, sec.works.len(), started.elapsed().as_secs_f32(), scan::cloud_note(&sec, u));
-                out.push(sec);
-                continue;
-            }
-            match scan::scan_folder(cf, &ds, Some(&cache), gap, kinds, &progress) {
-                Some(sec) => {
-                    log::info!("scanned {} ({} files, {} Works) in {:.1} s{}", sec.path, sec.files, sec.works.len(), started.elapsed().as_secs_f32(), scan::cloud_note(&sec, &[]));
-                    out.push(sec)
-                }
-                None => {
-                    // The drives as they are now: one unplugged during the read is not connected, not missing.
-                    let sec = scan::not_read(cf, &drives::list(), old.sections.iter().find(|s| s.id == cf.id()));
-                    log::info!("{} {}", cf.last_path, if sec.gone { "is not there any more" } else { "is not connected" });
-                    out.push(sec);
-                }
-            }
-        }
-        out
-    })
-    .await
-    .map_err(err)?;
-    // A catalog kept in an older version (`packed::migrate`) stays so.
-    let mut cat = Catalog { v: old.v, sections };
-    // A Section renamed while it was read (rename_section) keeps its new name.
-    {
-        let s = state.settings.lock().unwrap();
-        for cf in &s.folders {
-            if let Some(sec) = cat.sections.iter_mut().find(|x| x.id == cf.id()) {
-                // A whole drive's name follows its label as read now.
-                let drive = if cf.rel.is_empty() && sec.online { Some(sec.drive.clone()) } else { cf.drive.clone() };
-                sec.name = CheckedFolder { drive, unchecked: vec![], ..cf.clone() }.shown_name();
-            }
-        }
-        scan::link_sections(&mut cat, &s);
-    }
-    store::save(&store::catalog_file(), &cat)?;
-    // Raised before the catalog changes, so a drive check listed before this read is dropped.
-    READS.fetch_add(1, Ordering::SeqCst);
-    {
-        let mut c = state.catalog.lock().unwrap();
-        *c = cat.clone();
-        state.catalog_stamp.fetch_add(1, Ordering::SeqCst);
-    }
-    // A folder with a Folder kind renamed or moved on disk loses it, and the page says so once.
-    let lost = {
-        let mut s = state.settings.lock().unwrap();
-        let lost = s.drop_lost_kinds(&drives::list());
-        if !lost.is_empty() {
-            store::save(&store::settings_file(), &*s)?;
-        }
-        lost
-    };
-    if !lost.is_empty() {
-        let _ = app.emit("kinds-lost", lost);
-    }
-    state.thumbs.plan(&cat);
-    state.details.plan(&cat);
-    state.shots.plan(&cat);
-    heads_of(&state)
+    let keeper = app.state::<AppState>().keeper.clone();
+    blocking(move || keeper.read(only, under)).await?;
+    heads_of(&app.state::<AppState>())
 }
-
-/// How many reads have changed the catalog: a drive check whose listing is older than a read is
-/// dropped, since the read saw the drives later.
-static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Marks the Sections on a Drive unplugged since they were read as not connected, with no folder
 /// read and no network drive asked; the page asks when its window gets focus and every 10 s.
@@ -383,116 +302,29 @@ async fn drives_away(app: AppHandle) -> Result<Vec<String>, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     // A drive slow to answer can hold the listing up: one check at a time.
     static CHECKING: AtomicBool = AtomicBool::new(false);
-    let state = app.state::<AppState>();
-    if state.scanning.load(Ordering::SeqCst) || CHECKING.swap(true, Ordering::SeqCst) {
+    let keeper = app.state::<AppState>().keeper.clone();
+    let Some(reads) = keeper.read_count() else { return Ok(vec![]) };
+    if CHECKING.swap(true, Ordering::SeqCst) {
         return Ok(vec![]);
     }
-    let reads = READS.load(Ordering::SeqCst);
     let ds = tauri::async_runtime::spawn_blocking(drives::present).await;
     CHECKING.store(false, Ordering::SeqCst);
     let ds = ds.map_err(err)?;
-    let folders = state.settings.lock().unwrap().folders.clone();
-    let (away, cat) = {
-        let mut c = state.catalog.lock().unwrap();
-        if state.scanning.load(Ordering::SeqCst) || READS.load(Ordering::SeqCst) != reads {
-            return Ok(vec![]);
-        }
-        let away = scan::mark_away(&mut c, &folders, &ds);
-        if away.is_empty() {
-            return Ok(away);
-        }
-        for sec in c.sections.iter().filter(|s| away.contains(&s.id)) {
-            log::info!("{} is not connected", sec.path);
-        }
-        store::save(&store::catalog_file(), &*c)?;
-        (away, c.clone())
-    };
-    state.thumbs.plan(&cat);
-    state.details.plan(&cat);
-    state.shots.plan(&cat);
-    Ok(away)
+    blocking(move || keeper.mark_away(&ds, reads)).await
 }
 
 /// Stops showing a checked folder: one gone from its Drive, or on a Drive that is not connected,
-/// which the folder tree cannot show to untick. Its Marks stay, as Orphaned Marks. Off the main
-/// thread, as the catalog's save takes a second on a large one.
+/// which the folder tree cannot show to untick. Its Marks stay, as Orphaned Marks.
 #[tauri::command(async)]
 fn forget_folder(state: State<AppState>, id: String) -> Result<tauri::ipc::Response, String> {
-    // The catalog's lock before the settings', so a command waiting on a save holds neither;
-    // a read started after this check takes the settings after this change.
-    let mut c = state.catalog.lock().unwrap();
-    let mut s = state.settings.lock().unwrap();
-    if state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("The folders are being read. Try again when that is done.".into());
-    }
-    s.folders.retain(|f| f.id() != id);
-    // The Split-out Sections made from its folders go with it.
-    let mut gone = s.drop_loose_splits();
-    gone.push(id.clone());
-    s.prune_offered();
-    store::save(&store::settings_file(), &*s)?;
-    c.sections.retain(|x| !gone.contains(&x.id));
-    state.catalog_stamp.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    scan::link_sections(&mut c, &s);
-    drop(s);
-    save_catalog(&store::catalog_file(), &c)?;
-    log::info!("stopped showing {id}");
-    drop(c);
+    state.keeper.forget(&id)?;
     heads_of(&state)
 }
 
-/// Saves the catalog while its lock is still held, after the change made under it: two changes in
-/// flight then reach the file in the order they were made, and the file never holds an older
-/// catalog than the app shows. A command that changes the catalog takes its lock before the
-/// settings' and lets the settings go first, so the commands still on the main thread that take
-/// them never wait for this save; those that take the catalog's lock run off the main thread.
-fn save_catalog(file: &Path, c: &std::sync::MutexGuard<Catalog>) -> Result<(), String> {
-    store::save(file, &**c)
-}
-
-/// A checked folder with StoredData and the cache added to what it leaves out, found by real
-/// path, so a junction or another spelling of the folder never makes the app read its own files
-/// (`decisions/2026/10/05/app-data-local-cache-movable.md`, `decisions/2026/10/07/app-data-in-storeddata-next-to-the-app.md`).
-fn own_folders_left_out(cf: &CheckedFolder, ds: &[drives::Drive], mine: &[PathBuf]) -> CheckedFolder {
-    let mut cf = cf.clone();
-    let Some(d) = ds.iter().find(|d| d.serial == cf.serial) else { return cf };
-    let root = store::real(&drives::join_on_drive(d, &cf.rel));
-    for m in mine {
-        if store::within_any_case(m, &root) && !store::within_any_case(&root, m) {
-            let inside = m.components().skip(root.components().count()).map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/");
-            if !cf.unchecked.iter().any(|u| u.eq_ignore_ascii_case(&inside)) {
-                cf.unchecked.push(inside);
-            }
-        }
-    }
-    cf
-}
-
-/// Renames a Section in place: its name in the settings and in the catalog, with no read. An
-/// empty name gives it its folder's name again, as a read would. Off the main thread, as
-/// `forget_folder`.
+/// Renames a Section in place, with no read; an empty name gives it its folder's name again.
 #[tauri::command(async)]
 fn rename_section(state: State<AppState>, id: String, name: Option<String>) -> Result<tauri::ipc::Response, String> {
-    // The catalog's lock before the settings', so a command waiting on a save holds neither;
-    // a read started after this check takes the settings after this change.
-    let mut c = state.catalog.lock().unwrap();
-    let mut s = state.settings.lock().unwrap();
-    if state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("The folders are being read. Try again when that is done.".into());
-    }
-    let f = s.folders.iter_mut().find(|f| f.id() == id).ok_or("no such Section")?;
-    let kind = f.kind;
-    f.set_section(name, kind, true);
-    let shown = f.shown_name();
-    store::save(&store::settings_file(), &*s)?;
-    if let Some(sec) = c.sections.iter_mut().find(|x| x.id == id) {
-        sec.name = shown;
-    }
-    // A Split-out Section's name, cleared, follows its row again.
-    scan::link_sections(&mut c, &s);
-    drop(s);
-    save_catalog(&store::catalog_file(), &c)?;
-    drop(c);
+    state.keeper.rename(&id, name)?;
     heads_of(&state)
 }
 
@@ -504,7 +336,7 @@ fn stop_preview(state: State<AppState>) {
 
 #[tauri::command]
 fn set_section(state: State<AppState>, id: String, name: Option<String>, kind: Option<Kind>, rename: bool) -> Result<Settings, String> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     let f = s.folders.iter_mut().find(|f| f.id() == id).ok_or("no such Section")?;
     f.set_section(name, kind, rename);
     store::save(&store::settings_file(), &*s)?;
@@ -536,7 +368,7 @@ struct KindPreview {
 async fn preview_kind(app: AppHandle, id: String, kind: Option<Kind>, show: usize) -> Result<KindPreview, String> {
     let state = app.state::<AppState>();
     let started = state.preview_gen.load(std::sync::atomic::Ordering::SeqCst);
-    let sec = state.catalog.lock().unwrap().sections.iter().find(|s| s.id == id).cloned().ok_or("no such Section")?;
+    let sec = state.keeper.with_catalog(|c, _| c.sections.iter().find(|s| s.id == id).cloned()).ok_or("no such Section")?;
     let (gap, kinds) = preview_settings(&state, &id)?;
     let marks = state.marks.lock().unwrap().clone();
     let cache = state.thumbs.dir();
@@ -563,7 +395,7 @@ async fn preview_kind(app: AppHandle, id: String, kind: Option<Kind>, show: usiz
 
 /// The Photos gap in seconds and a Section's Folder kinds, as a read would use them.
 fn preview_settings(state: &AppState, id: &str) -> Result<(i64, scan::Kinds), String> {
-    let s = state.settings.lock().unwrap();
+    let s = state.keeper.settings();
     let cf = s.folders.iter().find(|f| f.id() == id).ok_or("no such Section")?;
     Ok((i64::from(s.photo_gap.max(1)) * 3600, s.kinds_in(cf)))
 }
@@ -600,7 +432,7 @@ fn marks_moved(sec: &scan::Section, works: &[scan::Work], marks: &Marks) -> (usi
 async fn preview_folder(app: AppHandle, id: String, rel: String, kind: Option<Kind>, more: Option<std::collections::BTreeMap<String, Option<Kind>>>) -> Result<KindPreview, String> {
     let state = app.state::<AppState>();
     let started = state.preview_gen.load(std::sync::atomic::Ordering::SeqCst);
-    let sec = state.catalog.lock().unwrap().sections.iter().find(|s| s.id == id).cloned().ok_or("no such Section")?;
+    let sec = state.keeper.with_catalog(|c, _| c.sections.iter().find(|s| s.id == id).cloned()).ok_or("no such Section")?;
     let (gap, mut kinds) = preview_settings(&state, &id)?;
     let set: Vec<(String, Option<Kind>)> = std::iter::once((rel.clone(), kind)).chain(more.unwrap_or_default()).collect();
     // A Photos Section shows no folders: there only its top-level folders take a kind, and the
@@ -642,7 +474,7 @@ async fn preview_folder(app: AppHandle, id: String, rel: String, kind: Option<Ki
 /// again by the page after, which puts the old one back if that read fails.
 #[tauri::command]
 fn set_folder(state: State<AppState>, id: String, kind: Option<Kind>, views: std::collections::BTreeMap<String, String>) -> Result<Settings, String> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     if !s.folders.iter().any(|f| store::rel_in(&id, &f.id()).is_some()) {
         return Err("This folder is not inside a checked folder.".into());
     }
@@ -652,28 +484,11 @@ fn set_folder(state: State<AppState>, id: String, kind: Option<Kind>, views: std
     Ok(s.clone())
 }
 
-/// Makes the folder with key `id` (`{Section id}/{path}`) a Split-out Section of kind `kind` (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`), last among the Sections or at `at`, and returns its id. The page then reads again the Section it came from, which reads the
-/// new one too, as it has never been read.
+/// Makes the folder with key `id` (`{Section id}/{path}`) a Split-out Section of kind `kind`, last
+/// among the Sections or at `at`, and returns its id; the page then reads its Section again.
 #[tauri::command(async)]
 fn split_folder(state: State<AppState>, id: String, kind: Kind, at: Option<usize>) -> Result<String, String> {
-    // The catalog's lock first, as `rename_section`.
-    let c = state.catalog.lock().unwrap();
-    let mut s = state.settings.lock().unwrap();
-    if state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("The folders are being read. Try again when that is done.".into());
-    }
-    let from = s.folders.iter().filter(|f| store::rel_in(&id, &f.id()).is_some()).max_by_key(|f| f.rel.len()).ok_or("This folder is not inside a checked folder.")?;
-    if !drives::list().iter().any(|d| d.serial == from.serial) {
-        return Err("Its drive is not connected.".into());
-    }
-    // A folder whose files are part of a card outside it (a book's format folder) is no place of its own.
-    if let Some(sec) = c.sections.iter().find(|x| x.id == from.id()) && scan::splits_a_work(sec, &id) {
-        return Err("Its files are part of a card outside it.".into());
-    }
-    let new = s.split_out(&id, kind, at)?;
-    store::save(&store::settings_file(), &*s)?;
-    log::info!("{new} is a Section of its own now ({kind:?})");
-    Ok(new)
+    state.keeper.split(&id, kind, at)
 }
 
 /// The top-level folders of Section `id` the app offers a kind of their own (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`), from the
@@ -682,8 +497,8 @@ fn split_folder(state: State<AppState>, id: String, kind: Kind, at: Option<usize
 #[tauri::command]
 async fn suggest_kinds(app: AppHandle, id: String, again: bool) -> Result<Vec<scan::Suggestion>, String> {
     let state = app.state::<AppState>();
-    let sec = state.catalog.lock().unwrap().sections.iter().find(|s| s.id == id).cloned().ok_or("no such Section")?;
-    let s = state.settings.lock().unwrap().clone();
+    let sec = state.keeper.with_catalog(|c, _| c.sections.iter().find(|s| s.id == id).cloned()).ok_or("no such Section")?;
+    let s = state.keeper.settings().clone();
     tauri::async_runtime::spawn_blocking(move || scan::offer(&s, &sec, again)).await.map_err(err)
 }
 
@@ -691,7 +506,7 @@ async fn suggest_kinds(app: AppHandle, id: String, again: bool) -> Result<Vec<sc
 /// `offered` false, that it is made again (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
 #[tauri::command]
 fn set_offered(state: State<AppState>, id: String, offered: bool) -> Result<Settings, String> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     if offered {
         s.offered.insert(id);
     } else {
@@ -702,27 +517,10 @@ fn set_offered(state: State<AppState>, id: String, offered: bool) -> Result<Sett
 }
 
 /// Puts Split-out Section `id` back into the Section it came from as a folder with the Folder kind
-/// `kind` and the views `views` (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`), and returns that Section's id, which the page reads again.
+/// `kind` and the views `views`, and returns that Section's id, which the page reads again.
 #[tauri::command(async)]
 fn put_back(state: State<AppState>, id: String, kind: Kind, views: std::collections::BTreeMap<String, String>) -> Result<String, String> {
-    // The catalog's lock first, as `rename_section`.
-    let c = state.catalog.lock().unwrap();
-    let mut s = state.settings.lock().unwrap();
-    if state.scanning.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("The folders are being read. Try again when that is done.".into());
-    }
-    if !s.folders.iter().any(|f| f.id() == id && drives::list().iter().any(|d| d.serial == f.serial)) {
-        return Err("Its drive is not connected.".into());
-    }
-    let into = s.put_back(&id, kind, views.clone())?;
-    s.prune_offered();
-    // Photos inside a Photos Section is its own kind: the folder keeps only its views (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
-    if kind == Kind::Photos && c.sections.iter().any(|x| x.id == into && x.kind == Kind::Photos) {
-        s.set_folder_kind(&id, store::FolderSetting { kind: None, views });
-    }
-    store::save(&store::settings_file(), &*s)?;
-    log::info!("{id} is back in {into} as a folder ({kind:?})");
-    Ok(into)
+    state.keeper.put_back(&id, kind, views)
 }
 
 /// The thumbnails made so far and how many are left; new ones arrive as `thumbs` events.
@@ -746,7 +544,7 @@ fn details(state: State<AppState>) -> std::collections::HashMap<String, details:
 /// Makes these Works' thumbnails again, including those that gave none before.
 #[tauri::command(async)]
 fn rebuild_thumbs(state: State<AppState>, ids: Vec<String>) {
-    let cat = state.catalog.lock().unwrap().clone();
+    let cat = state.keeper.with_catalog(|c, _| c.clone());
     state.thumbs.forget(&cat, &ids.into_iter().collect());
     state.thumbs.plan(&cat);
 }
@@ -765,8 +563,8 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 }
 
 /// Plans the thumbnails again after a cover was chosen or removed.
-fn replan(state: &AppState) {
-    let cat = state.catalog.lock().unwrap().clone();
+fn replan_thumbs(state: &AppState) {
+    let cat = state.keeper.with_catalog(|c, _| c.clone());
     state.thumbs.plan(&cat);
 }
 
@@ -809,7 +607,7 @@ async fn use_web_cover(app: AppHandle, ids: Vec<String>, url: String, from: Stri
         let state = app.state::<AppState>();
         state.thumbs.chosen.lock().unwrap().set(&ids, c)?;
         log::info!("cover from {from} chosen for {}", ids.join(", "));
-        replan(&state);
+        replan_thumbs(&state);
         Ok(())
     })
     .await
@@ -852,7 +650,7 @@ async fn keep_cover(app: AppHandle, ids: Vec<String>, data: String) -> Result<()
         let state = app.state::<AppState>();
         state.thumbs.chosen.lock().unwrap().set(&ids, c)?;
         log::info!("a picture of one's own chosen as the cover of {}", ids.join(", "));
-        replan(&state);
+        replan_thumbs(&state);
         Ok(())
     })
     .await
@@ -871,7 +669,7 @@ fn remove_cover(state: State<AppState>, ids: Vec<String>) -> Result<std::collect
     let gone = state.thumbs.chosen.lock().unwrap().remove(&ids)?;
     if !gone.is_empty() {
         log::info!("chosen cover of {} removed", ids.join(", "));
-        replan(&state);
+        replan_thumbs(&state);
     }
     Ok(gone)
 }
@@ -882,7 +680,7 @@ fn restore_cover(state: State<AppState>, covers: std::collections::BTreeMap<Stri
     let ids: Vec<String> = covers.keys().cloned().collect();
     state.thumbs.chosen.lock().unwrap().restore(covers)?;
     log::info!("chosen cover of {} put back", ids.join(", "));
-    replan(&state);
+    replan_thumbs(&state);
     Ok(())
 }
 
@@ -890,7 +688,7 @@ fn restore_cover(state: State<AppState>, covers: std::collections::BTreeMap<Stri
 /// how many pictures are left to read.
 #[tauri::command(async)]
 fn photo_sort(state: State<AppState>) -> shots::Sorting {
-    let cat = state.catalog.lock().unwrap().clone();
+    let cat = state.keeper.with_catalog(|c, _| c.clone());
     state.shots.sorting(&cat)
 }
 
@@ -1012,9 +810,9 @@ async fn save_move_script(app: AppHandle, id: String, files: Vec<String>) -> Res
 /// returns how many previews there are.
 fn set_aside_of(state: &AppState, id: &str, only: Option<&HashSet<String>>) -> Result<(PathBuf, Vec<moves::Photo>, usize), String> {
     // The settings let go before the catalog is taken: never both at once here.
-    let folders = state.settings.lock().unwrap().folders.clone();
-    let cat = state.catalog.lock().unwrap();
-    let sec = cat.sections.iter().filter(|s| id == s.id || id.starts_with(&store::inside(&s.id))).max_by_key(|s| s.id.len()).ok_or("no such Section")?;
+    let folders = state.keeper.settings().folders.clone();
+    let sec = state.keeper.with_catalog(|c, _| c.sections.iter().filter(|s| id == s.id || id.starts_with(&store::inside(&s.id))).max_by_key(|s| s.id.len()).cloned());
+    let sec = &sec.ok_or("no such Section")?;
     let cf = folders.iter().find(|f| f.id() == sec.id).cloned().ok_or("no such Section")?;
     let drive = drives::list().into_iter().find(|d| d.serial == cf.serial).filter(|_| sec.online);
     let Some(d) = drive else { return Err("This Section's drive is not connected. Connect it and read the folders again first.".into()) };
@@ -1069,7 +867,7 @@ fn move_plan(state: State<AppState>, id: String) -> Result<MovePlan, String> {
             (p.rel.clone(), n, k.map(|(d, k)| format!("{d}/{k}")).unwrap_or_default())
         })
         .collect();
-    let picked = state.settings.lock().unwrap().move_to.get(&id).cloned();
+    let picked = state.keeper.settings().move_to.get(&id).cloned();
     let to = picked.clone().map_or_else(|| root.join(shots::NOT_NEEDED), PathBuf::from);
     let leaves_sync = moves::sync_root(&root).filter(|(_, r)| !store::within(&store::real(&to), &store::real(r))).map(|(n, _)| n);
     let last = last_move(id.clone());
@@ -1100,7 +898,7 @@ fn set_move_to(state: State<AppState>, id: String, path: Option<String>) -> Resu
         check_move_to(&state, Path::new(p))?;
     }
     {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.keeper.settings();
         match path {
             Some(p) => s.move_to.insert(id.clone(), p),
             None => s.move_to.remove(&id),
@@ -1125,7 +923,7 @@ async fn move_set_aside(app: AppHandle, id: String, files: Vec<String>) -> Resul
     if photos.is_empty() {
         return Err("No photo is marked Not needed here.".into());
     }
-    let picked = state.settings.lock().unwrap().move_to.get(&id).map(PathBuf::from);
+    let picked = state.keeper.settings().move_to.get(&id).map(PathBuf::from);
     if let Some(p) = &picked {
         check_move_to(&state, p)?;
     }
@@ -1164,7 +962,7 @@ async fn undo_move(app: AppHandle, move_id: u64) -> Result<moves::Outcome, Strin
 /// Sets the gap in hours that starts a new Photos Event; the Photos Sections are read again after.
 #[tauri::command]
 fn set_photo_gap(state: State<AppState>, hours: u32) -> Result<Settings, String> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     s.photo_gap = hours.clamp(1, 72);
     store::save(&store::settings_file(), &*s)?;
     Ok(s.clone())
@@ -1289,7 +1087,7 @@ fn in_checked(path: &Path, checked: &[PathBuf]) -> bool {
 /// there, and Save As then says "File not found".
 fn backup_start(app: &AppHandle, saving: bool) -> Option<PathBuf> {
     let state = app.state::<AppState>();
-    let last = state.settings.lock().unwrap().backup_dir.clone().map(PathBuf::from);
+    let last = state.keeper.settings().backup_dir.clone().map(PathBuf::from);
     let usable = |d: &PathBuf| {
         // A network folder goes to the dialog as it is: looking at it would connect to its server
         // first, and could wait a minute for one that is off. The save itself is still checked.
@@ -1304,7 +1102,7 @@ fn backup_start(app: &AppHandle, saving: bool) -> Option<PathBuf> {
 /// worked, so a failure here is only logged.
 fn keep_backup_dir(state: &AppState, path: &Path) {
     let Some(dir) = path.parent() else { return };
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     s.backup_dir = Some(dir.to_string_lossy().into());
     if let Err(e) = store::save(&store::settings_file(), &*s) {
         log::warn!("could not keep the backup folder: {e}");
@@ -1337,7 +1135,7 @@ async fn export_marks(app: AppHandle) -> Result<Option<BackupFile>, String> {
     if in_checked(&path, &checked_paths(&state)) {
         return Err("Save the backup outside your checked folders: the app never writes into them.".into());
     }
-    let b = backup(state.marks.lock().unwrap().clone(), state.settings.lock().unwrap().ui.clone());
+    let b = backup(state.marks.lock().unwrap().clone(), state.keeper.settings().ui.clone());
     store::save(&path, &b)?;
     log::info!("marks saved to {}", path.display());
     keep_backup_dir(&state, &path);
@@ -1384,7 +1182,7 @@ async fn import_marks(app: AppHandle) -> Result<Option<Imported>, String> {
     let applied = !ui.is_null();
     if applied {
         // The marks are in by now, so a failure here is only logged.
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.keeper.settings();
         s.ui = ui;
         if let Err(e) = store::save(&store::settings_file(), &*s) {
             log::warn!("could not save the backup's settings: {e}");
@@ -1427,7 +1225,7 @@ fn clear_marks(state: State<AppState>) -> Result<Marks, String> {
 /// The program files of `ext` open in; None goes back to the system's own (`decisions/2026/10/05/filesviewhub-is-a-tauri-app-shipped-portable.md`).
 #[tauri::command]
 fn set_open_with(state: State<AppState>, ext: String, program: Option<String>) -> Result<Settings, String> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state.keeper.settings();
     let ext = ext.trim().trim_start_matches('.').to_lowercase();
     if program.as_deref().is_some_and(|p| programs::refused(&ext, p)) {
         return Err(format!("A .{ext} file is a program or script, so it is not opened by a program that runs it."));
@@ -1450,14 +1248,14 @@ async fn pick_program(app: AppHandle) -> Option<String> {
 
 /// Every checked folder's place: as last read, and as last seen in the settings.
 fn checked_paths(state: &AppState) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = state.catalog.lock().unwrap().sections.iter().map(|s| PathBuf::from(&s.path)).collect();
-    v.extend(state.settings.lock().unwrap().folders.iter().map(|f| PathBuf::from(&f.last_path)));
+    let mut v: Vec<PathBuf> = state.keeper.with_catalog(|c, _| c.sections.iter().map(|s| PathBuf::from(&s.path)).collect());
+    v.extend(state.keeper.settings().folders.iter().map(|f| PathBuf::from(&f.last_path)));
     v
 }
 
 /// The folders of the Sections whose Drive is connected.
 fn online_folders(state: &AppState) -> Vec<PathBuf> {
-    state.catalog.lock().unwrap().sections.iter().filter(|s| s.online).map(|s| PathBuf::from(&s.path)).collect()
+    state.keeper.with_catalog(|c, _| c.sections.iter().filter(|s| s.online).map(|s| PathBuf::from(&s.path)).collect())
 }
 
 /// What opening or showing a path no checked folder holds says.
@@ -1668,7 +1466,7 @@ const AWAY: &str = "Its drive is not connected. Connect it, then choose Read fol
 /// The path is in a Section whose Drive is not connected, judged by its text: nothing on it can be read.
 fn inside_away(state: &AppState, path: &str) -> bool {
     !Path::new(path).components().any(|c| matches!(c, std::path::Component::ParentDir))
-        && state.catalog.lock().unwrap().sections.iter().any(|s| !s.online && !s.gone && store::within(Path::new(path), Path::new(&s.path)))
+        && state.keeper.with_catalog(|c, _| c.sections.iter().any(|s| !s.online && !s.gone && store::within(Path::new(path), Path::new(&s.path))))
 }
 
 /// Opens a file. A program the person picked is reached through the shell, which can take a
@@ -1680,7 +1478,7 @@ async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download
     let path = plain_unc(checked_file(&state, &path)?);
     let ext = type_of(&path);
     // One that runs what it opens is never taken for a program or script type (`programs::refused`).
-    let program = state.settings.lock().unwrap().open_with.get(&ext).cloned().filter(|p| !programs::refused(&ext, p));
+    let program = state.keeper.settings().open_with.get(&ext).cloned().filter(|p| !programs::refused(&ext, p));
     // Only a type the catalog knows opens from a click on its name; any other is shown in its
     // folder, unless the person picked a program for its type (an editor for .js, say).
     if program.is_none() && programs::reveals(&ext) {
@@ -1716,8 +1514,8 @@ async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download
 /// Asking the shell takes a moment per type, so it runs off the main thread.
 #[tauri::command]
 async fn program_list(state: State<'_, AppState>) -> Result<programs::Programs, String> {
-    let open_with = state.settings.lock().unwrap().open_with.clone();
-    let types = programs::types(&state.catalog.lock().unwrap(), &open_with);
+    let open_with = state.keeper.settings().open_with.clone();
+    let types = state.keeper.with_catalog(|c, _| programs::types(c, &open_with));
     tauri::async_runtime::spawn_blocking(move || programs::list(types, &open_with)).await.map_err(err)
 }
 
@@ -1760,7 +1558,7 @@ fn unshowable(path: &str) -> Option<String> {
 fn reveal(app: AppHandle, state: State<'_, AppState>, path: String, open: Option<bool>) -> Result<(), String> {
     let mut mine = vec![store::data_dir(), state.thumbs.dir(), store::default_cache_dir(), state.thumbs.tools.dir.clone()];
     // The folders Review's move puts photos into (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`).
-    mine.extend(state.settings.lock().unwrap().move_to.values().map(PathBuf::from));
+    mine.extend(state.keeper.settings().move_to.values().map(PathBuf::from));
     let climbs = Path::new(&path).components().any(|c| matches!(c, std::path::Component::ParentDir));
     let ours = |p: &str| !climbs && mine.iter().any(|d| store::within(Path::new(p), d));
     // Any other path is refused as `open` refuses it.
@@ -1815,7 +1613,7 @@ struct Info {
 #[tauri::command]
 async fn info(app: AppHandle) -> Info {
     let state = app.state::<AppState>();
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.keeper.settings().clone();
     let size = |p: &Path| if p.is_dir() { store::folder_size(p) } else { std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) };
     let mut places = vec![
         ("Checked folders and settings: each Section's name, kind, the view picked at each level and the order of its cards (and of Home's), each folder given a kind or views of its own or split out as a Section of its own, and the Sections whose offer of a kind per folder you answered or put away", store::settings_file()),
@@ -1845,7 +1643,7 @@ async fn info(app: AppHandle) -> Info {
     if moves::journal_file().exists() {
         places.push(("Photos moved by Review, kept for Undo".into(), moves::journal_file()));
     }
-    let names: std::collections::HashMap<String, String> = state.catalog.lock().unwrap().sections.iter().map(|x| (x.id.clone(), x.name.clone())).collect();
+    let names: std::collections::HashMap<String, String> = state.keeper.with_catalog(|c, _| c.sections.iter().map(|x| (x.id.clone(), x.name.clone())).collect());
     for (id, p) in &s.move_to {
         places.push((format!("Where Review moves the photos marked Not needed in {} (yours)", names.get(id).map_or(id.as_str(), String::as_str)), PathBuf::from(p)));
     }
@@ -2002,7 +1800,7 @@ async fn set_cache_dir(app: AppHandle, path: Option<String>, carry: bool) -> Res
             let _ = move_cache(&new, &old);
             return Err(err(e));
         }
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.keeper.settings();
         s.cache_dir = path.as_ref().map(|_| new.to_string_lossy().to_string());
         store::save(&store::settings_file(), &*s)?;
         state.thumbs.set_dir(new.clone());
@@ -2014,9 +1812,7 @@ async fn set_cache_dir(app: AppHandle, path: Option<String>, carry: bool) -> Res
     }
     state.details.reload();
     state.shots.reload();
-    state.thumbs.plan(&state.catalog.lock().unwrap());
-    state.details.plan(&state.catalog.lock().unwrap());
-    state.shots.plan(&state.catalog.lock().unwrap());
+    state.keeper.replan();
     log::info!("cache moved from {} to {} (files carried: {carried})", old.display(), new.display());
     Ok(new.to_string_lossy().into())
 }
@@ -2045,7 +1841,7 @@ async fn read_log() -> Result<String, String> {
 async fn log_entries(state: State<'_, AppState>, which: String) -> Result<Vec<logs::Entry>, String> {
     // Paths become links only under folders Show in File Explorer opens: checked folders that
     // are online, and the app's own.
-    let mut roots: Vec<PathBuf> = state.catalog.lock().unwrap().sections.iter().filter(|s| s.online).map(|s| PathBuf::from(&s.path)).collect();
+    let mut roots: Vec<PathBuf> = state.keeper.with_catalog(|c, _| c.sections.iter().filter(|s| s.online).map(|s| PathBuf::from(&s.path)).collect());
     roots.extend([store::data_dir(), state.thumbs.dir(), store::default_cache_dir(), state.thumbs.tools.dir.clone()]);
     tauri::async_runtime::spawn_blocking(move || {
         let net = which == "network";
@@ -2131,15 +1927,15 @@ pub fn run() {
     let mut kept = Marks { v: 2, ..store::load(&store::marks_file()) };
     old_drive_keys(&mut saved, &mut cat, &mut kept);
     let made = Thumbs::new(saved.cache_dir());
+    let lengths = details::Details::new(made.clone());
+    let sorting = shots::Shots::new(made.clone());
+    let workers = AppWorkers { thumbs: made.clone(), details: lengths.clone(), shots: sorting.clone() };
     let state = AppState {
-        settings: Mutex::new(saved),
-        catalog: Mutex::new(cat),
-        catalog_stamp: Default::default(),
+        keeper: Arc::new(keeper::Keeper::new(store::data_dir(), saved, cat, Box::new(drives::list), Box::new(workers))),
         marks: Mutex::new(kept),
-        scanning: Default::default(),
         preview_gen: Default::default(),
-        details: details::Details::new(made.clone()),
-        shots: shots::Shots::new(made.clone()),
+        details: lengths,
+        shots: sorting,
         thumbs: made,
         review: Mutex::new(None),
         review_window: Mutex::new(()),
@@ -2166,8 +1962,8 @@ pub fn run() {
             let path = percent_decode(req.uri().path().trim_start_matches('/'));
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                let listed = state.catalog.lock().unwrap().sections.iter().flat_map(|s| &s.works).flat_map(|w| &w.items)
-                    .find(|i| i.path == path).map(|i| (i.cloud, i.ext.clone()));
+                let listed = state.keeper.with_catalog(|c, _| c.sections.iter().flat_map(|s| &s.works).flat_map(|w| &w.items)
+                    .find(|i| i.path == path).map(|i| (i.cloud, i.ext.clone())));
                 let res = tauri::http::Response::builder();
                 let kind = |e: &str| match e { "jpg" | "jpeg" | "insp" => "image/jpeg", "png" => "image/png", "gif" => "image/gif", "webp" => "image/webp", "bmp" => "image/bmp", _ => "" };
                 let found = match listed {
@@ -2182,6 +1978,7 @@ pub fn run() {
         })
         .manage(state)
         .setup(move |app| {
+            let _ = APP.set(app.handle().clone());
             // The log starts here, where it can be handed to `logs::EARLY`, which holds what
             // `run()` logged before (a data file set aside as damaged).
             let (plugin, level, to) = logs::plugin(writable.is_ok().then(store::log_dir))
@@ -2232,11 +2029,9 @@ pub fn run() {
             window.build()?;
             let state = app.state::<AppState>();
             state.thumbs.start(app.handle().clone());
-            state.thumbs.plan(&state.catalog.lock().unwrap());
             state.details.start(app.handle().clone());
-            state.details.plan(&state.catalog.lock().unwrap());
             state.shots.start(app.handle().clone());
-            state.shots.plan(&state.catalog.lock().unwrap());
+            state.keeper.replan();
             Ok(())
         })
         // The app ends with its main window: the Review window closes with it.
@@ -2265,18 +2060,21 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// A command that takes the catalog's lock runs off the main thread (AGENTS.md,
-    /// Runbook): saving the catalog under that lock takes about 1 s on a large one, and a sync
-    /// command would hold the window that long. Only a lock taken in the command's own body is
-    /// seen, not one taken in a function it calls.
+    /// A command that takes the catalog or changes it through the Keeper runs off the main thread
+    /// (AGENTS.md, Runbook): it can wait for a catalog save of about 1 s, and a sync command would
+    /// hold the window that long. Only a call in the command's own body is seen, not one in a
+    /// function it calls; the Keeper's own tests check its lock order.
     #[test]
-    fn commands_that_lock_the_catalog_are_async() {
+    fn the_keeper_is_called_off_the_main_thread() {
         let src = include_str!("lib.rs");
         let commands: Vec<&str> = src.split("\n#[tauri::command").skip(1)
             .map(|c| &c[..c.find("\n}\n").unwrap_or(c.len())]).collect();
         assert!(commands.len() > 50, "found only {} commands in lib.rs; did they move?", commands.len());
+        // The Keeper's calls that can wait, and the functions here that make them.
+        let mut waits = ["with_catalog(", "read(", "mark_away(", "forget(", "rename(", "split(", "put_back(", "replan("].map(|w| format!("keeper.{w}")).to_vec();
+        waits.extend(["heads_of(", "checked_file(", "checked_paths(", "online_folders(", "inside_away(", "set_aside_of(", "check_move_to(", "backup_start(", "replan_thumbs("].map(String::from));
         let sync: Vec<&str> = commands.iter()
-            .filter(|c| !c.starts_with("(async)") && !c.contains("async fn ") && c.contains("catalog.lock()"))
+            .filter(|c| !c.starts_with("(async)") && !c.contains("async fn ") && waits.iter().any(|w| c.contains(w.as_str())))
             .map(|c| c.split("fn ").nth(1).and_then(|f| f.split('(').next()).unwrap_or("?")).collect();
         assert!(sync.is_empty(), "make these #[tauri::command(async)]: {sync:?}");
     }
@@ -2324,46 +2122,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
-    }
-
-    /// A rename and a forget made at once, off the main thread, each leave the catalog file as the
-    /// app holds it when its lock is let go, and the last one made is the one on disk.
-    #[test]
-    fn catalog_saves_keep_their_order() {
-        let file = temp("save-order").join("catalog.json");
-        let sec = |id: &str| scan::Section {
-            id: id.into(), name: id.into(), path: format!("Q:\\{id}"), drive: "Q:\\".into(), kind: Kind::Books, guessed: false, online: true, gone: false,
-            works: vec![], files: 0, scanned_at: 0, unlisted: vec![], empty: vec![], whole_tree: true, split_from: None, links: vec![],
-        };
-        let cat = Mutex::new(Catalog { v: packed::VERSION, sections: vec![sec("kept")] });
-        let on_disk = || store::load::<Catalog>(&file).sections;
-        std::thread::scope(|t| {
-            t.spawn(|| {
-                for i in 0..40 {
-                    let mut c = cat.lock().unwrap();
-                    c.sections[0].name = format!("renamed {i}");
-                    save_catalog(&file, &c).unwrap();
-                    assert_eq!(on_disk(), c.sections, "the file holds this rename");
-                }
-            });
-            t.spawn(|| {
-                for i in 0..40 {
-                    let mut c = cat.lock().unwrap();
-                    if i % 2 == 0 {
-                        c.sections.push(sec(&format!("gone {i}")));
-                    } else {
-                        c.sections.retain(|x| x.id == "kept");
-                    }
-                    save_catalog(&file, &c).unwrap();
-                    assert_eq!(on_disk(), c.sections, "the file holds this forget");
-                }
-            });
-        });
-        let c = cat.lock().unwrap();
-        assert_eq!(c.sections.len(), 1);
-        assert_eq!(c.sections[0].name, "renamed 39");
-        assert_eq!(on_disk(), c.sections, "the newer catalog is on disk");
-        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     /// Undo of a Move forgets the choices of the photos it put back, made before the move, and no

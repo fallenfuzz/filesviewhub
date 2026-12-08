@@ -72,7 +72,8 @@ Linux ships as an AppImage.
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
   `programs.rs` the program each type opens in; `logs.rs` the logs read for Settings, Log, the log
-  plugin's setup and the logger that holds what is logged before the log starts; `lib.rs` commands.
+  plugin's setup and the logger that holds what is logged before the log starts; `keeper.rs` the
+  catalog, the settings and every change to the catalog; `lib.rs` commands.
 - `src/` (Svelte UI): the view levels of each kind and the views built in `lib/views.ts`; the
   cards' order in `lib/sort.ts`; each folder's own kind and views in
   `lib/folders.svelte.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
@@ -193,11 +194,10 @@ menus, a command bar. Where it departs from the earlier catalog page on purpose:
   (`catalog = {...}`, `marks = await api...`), never an edit in place, which would not redraw. Code
   that runs once per Work must stay linear, each stall under 1 s: `scripts/big-folders.sh`
   makes the large folders and `scripts/stalls.mjs` measures the stalls.
-- A command that takes the catalog's lock is `#[tauri::command(async)]`: the catalog is saved under
-  that lock (`save_catalog` in `lib.rs`), which takes about 1 s on a large one, and a sync command
-  runs on the main thread, so the window would wait. A command that changes the catalog takes the
-  catalog's lock before the settings'. `commands_that_lock_the_catalog_are_async` in
-  `lib.rs` fails on a sync command whose own body takes the catalog's lock.
+- A command that calls the Keeper's `with_catalog` or a change is `#[tauri::command(async)]`: it
+  can wait for a catalog save (about 1 s), and a sync command would hold the window
+  (`the_keeper_is_called_off_the_main_thread` in `lib.rs`). Never take the catalog while holding
+  `keeper.settings()`: it panics in tests and the dev app.
 - In development the data folder is `src-tauri/target/debug/StoredData`; `FVH_DATA_DIR` points it
   elsewhere. Scripts and tests write under `.scratch/` (gitignored).
 - The icon files come from `icons/icon.svg`: `npx tauri icon icons/icon.svg` in `src-tauri/`
