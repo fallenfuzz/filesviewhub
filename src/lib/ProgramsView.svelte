@@ -3,7 +3,7 @@
   // two views the person picks: Table (by kind) and By program.
   import { onMount, tick } from 'svelte'
   import { api } from './api'
-import type { Program, ProgramList, ProgramRow, ProgramsView } from './model'
+  import type { Program, ProgramList, ProgramRow, ProgramsView } from './model'
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
 

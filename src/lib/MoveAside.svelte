@@ -6,7 +6,7 @@
   import { onMount } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { api, thumbSrc } from './api'
-import { eventPlace, type Catalog, type Item, type MoveScope, type Moved, type MovePlan, type PhotoPlace, type Thumb, type Work } from './model'
+  import { eventPlace, type Catalog, type Item, type MoveScope, type Moved, type MovePlan, type PhotoPlace, type Thumb, type Work } from './model'
   import { dayKey, photoThumb, photoThumbId } from './photos'
   import { S } from './strings'
 

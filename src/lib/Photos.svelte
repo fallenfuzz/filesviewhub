@@ -6,7 +6,7 @@
   // its photos. Every count is of files, read through the Lens (photos.ts).
   import { onMount } from 'svelte'
   import { thumbSrc } from './api'
-import { clock, span, type Detail, type Item, type Marks, type Thumb, type Work } from './model'
+  import { clock, span, type Detail, type Item, type Marks, type Thumb, type Work } from './model'
   import { choiceOf, isSetAside, stepsAt, type Notes } from './review'
   import { dayKey, isClip, panelWidth, photoThumb, photoThumbId, type Lens } from './photos'
   import { openMenu, type MenuItem } from './menus.svelte'

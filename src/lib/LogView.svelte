@@ -3,7 +3,7 @@
   // Sessions (a block per app start), Table (a row per entry) and Summary (counts first).
   import { onMount } from 'svelte'
   import { api } from './api'
-import { fold, type LogEntry, type LogView } from './model'
+  import { fold, type LogEntry, type LogView } from './model'
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
 

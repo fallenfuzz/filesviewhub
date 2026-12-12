@@ -2,7 +2,7 @@
   // Settings: Folders, Sections, Marks, Programs, Storage, "What this app does", Log, Help and Licences (`decisions/2026/09/30/work-id-is-its-path.md`, `decisions/2026/10/05/checked-folders-on-any-drive.md`, `decisions/2026/10/05/nothing-hidden-no-network-by-default.md`, `decisions/2026/10/05/app-data-local-cache-movable.md`, `decisions/2026/10/05/section-kind-guessed-and-changeable.md`).
   import { onMount, tick } from 'svelte'
   import { api } from './api'
-import { relIn, size, type Catalog, type Info, type Marks, type Section, type Tab } from './model'
+  import { relIn, size, type Catalog, type Info, type Marks, type Section, type Tab } from './model'
   import { KINDS, S, TOOL_USE } from './strings'
   import { candidates, nameOf, orphansOf, sectionOf } from './orphans'
   import FolderTree from './FolderTree.svelte'

@@ -5,7 +5,7 @@
   // everything offers it but never sets it (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`).
   import { onMount } from 'svelte'
   import { api } from './api'
-import { clock, doneWord, glued, grid, keyOf, mains, metaOf, place, shownOf, size, tickable, tickKeys, unit, type Detail, type Item, type Mark, type Marks, type Section, type Thumb, type Work } from './model'
+  import { clock, doneWord, glued, grid, keyOf, mains, metaOf, place, shownOf, size, tickable, tickKeys, unit, type Detail, type Item, type Mark, type Marks, type Section, type Thumb, type Work } from './model'
   import { asideIn, choiceOf, isSetAside, reviewState, type Notes } from './review'
   import { ask } from './ask.svelte'
   import { S } from './strings'

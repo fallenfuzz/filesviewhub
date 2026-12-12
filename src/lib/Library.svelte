@@ -26,7 +26,7 @@
   import type { Catalog, Detail, Item, KindPreview, LastMove, Marks, MoveScope, PhotoPlace, Reason, Section, Suggestion, Tab, Thumb, Unlisted, Work, CoverTarget } from './model'
   import { showError, showToast } from './toast.svelte'
   import { api } from './api'
-import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './model'
+  import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './model'
   import { KINDS, S } from './strings'
   import { saveUi, setViews, ui } from './ui.svelte'
   import { LEVELS, picksFor, viewOf } from './views'

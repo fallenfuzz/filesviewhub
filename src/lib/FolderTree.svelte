@@ -4,7 +4,7 @@
   // the system drive and Computer, where only folders can be ticked.
   import { onMount } from 'svelte'
   import { api } from './api'
-import { size, type Drive, type Folder } from './model'
+  import { size, type Drive, type Folder } from './model'
   import { S } from './strings'
   import TreeNode from './TreeNode.svelte'
   import { setCaseKept } from './folders.svelte'

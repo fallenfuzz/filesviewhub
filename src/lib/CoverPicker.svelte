@@ -4,7 +4,7 @@
   // by their small pictures, and only the one used is fetched in full.
   import { onMount, tick } from 'svelte'
   import { api } from './api'
-import type { CoverResults, CoverTarget, FoundCover } from './model'
+  import type { CoverResults, CoverTarget, FoundCover } from './model'
   import { S } from './strings'
 
   let { target, onchosen, onremove, onclose }: {

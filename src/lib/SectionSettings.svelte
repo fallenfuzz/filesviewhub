@@ -18,7 +18,7 @@
   // with other things: each top-level folder with a kind of its own, or Make it a Section (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
   import { onMount, tick, untrack } from 'svelte'
   import { api } from './api'
-import { COLORS, natural, place, type Catalog, type KindPreview, type Section } from './model'
+  import { COLORS, natural, place, type Catalog, type KindPreview, type Section } from './model'
   import { KINDS, S } from './strings'
   import { ui } from './ui.svelte'
   import { holdsOthers, insideOf, placesFor } from './inside'

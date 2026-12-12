@@ -3,7 +3,7 @@
   // tools/notices.json scripts/notices.mjs made for it, with its licence texts and its source.
   import { onMount } from 'svelte'
   import { api } from './api'
-import type { NoticeItem, NoticeList } from './model'
+  import type { NoticeItem, NoticeList } from './model'
   import { S } from './strings'
   import Icon from './Icon.svelte'
 
