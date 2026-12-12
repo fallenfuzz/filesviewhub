@@ -2,7 +2,8 @@
   // Settings, Log: the app log and the network log (logs.rs), in three views the person picks:
   // Sessions (a block per app start), Table (a row per entry) and Summary (counts first).
   import { onMount } from 'svelte'
-  import { api, fold, type LogEntry, type LogView } from './api'
+  import { api } from './api'
+import { fold, type LogEntry, type LogView } from './model'
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
 

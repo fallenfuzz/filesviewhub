@@ -1,5 +1,5 @@
 // A book outside a Books Section has the Books card: its title and author apart, run by
-// `npm test`: Vite loads byline.ts and api.ts as the app does, so the test reads the same code.
+// `npm test`: Vite loads byline.ts and model.ts as the app does, so the test reads the same code.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +7,7 @@ import { runnerImport } from 'vite'
 
 const load = f => runnerImport(fileURLToPath(new URL(`../src/lib/${f}`, import.meta.url))).then(r => r.module)
 const b = await load('byline.ts')
-const a = await load('api.ts')
+const a = await load('model.ts')
 
 test('a book name splits into its title and its author', () => {
   const names = ['Learning to See - J. Albescu', 'Networks at Home - R. Okafor', 'The Patient Gardener - Mira Solberg']

@@ -3,8 +3,8 @@
 // from it, as a Section can hold 600,000 Works in thousands of folders and a pass over every Work
 // for each folder froze the page. Kept apart from Library.svelte, with no runes, so `npm test`
 // can load it (scripts/tree.test.mjs).
-import type { Link, Section, Unlisted, Work } from './api'
-import { natural } from './api'
+import type { Link, Section, Unlisted, Work } from './model'
+import { natural } from './model'
 
 /** A folder of the Section. */
 export interface Node {

@@ -2,7 +2,7 @@
   // A small made-up picture of one view, for its tile in Section settings: never the
   // person's files, with one long name, one in Cyrillic and one with an emoji (S.sample). Sized in
   // container units, so one drawing serves a small tile and a larger one.
-  import type { Kind } from './api'
+  import type { Kind } from './model'
   import { S } from './strings'
 
   let { kind, view, color = '#2F6FDB' }: { kind: Kind; view: string; color?: string } = $props()

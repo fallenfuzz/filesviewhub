@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { runnerImport } from 'vite'
 
 const { module: f } = await runnerImport(fileURLToPath(new URL('../src/lib/rels.ts', import.meta.url)))
-const { module: api } = await runnerImport(fileURLToPath(new URL('../src/lib/api.ts', import.meta.url)))
+const { module: model } = await runnerImport(fileURLToPath(new URL('../src/lib/model.ts', import.meta.url)))
 
 // relsOf as it was in an earlier version, word for word: one pass over the Section per folder asked.
 function before(home, f2) {
@@ -27,14 +27,14 @@ function before(home, f2) {
     const h = head(r)
     if (h === undefined) return
     rels.add(h)
-    last = h ? api.keyIn(home.id, h) + '/' : ''
+    last = h ? model.keyIn(home.id, h) + '/' : ''
   }
   for (const w of home.works) if (under(w.folder) && (w.event || !last || !w.id.startsWith(last))) add(f.diskOf(home, w))
   for (const u of home.unlisted ?? []) if (under(u.folder)) add(u.rel)
   return [...rels]
 }
 
-const work = (sec, rel, folder, extra = {}) => ({ id: api.keyIn(sec, rel), title: rel, path: '', folder, is_folder: false, items: [{ rel: rel.split('/').at(-1) }], media: [], size: 0, added: 0, cloud: 0, year: null, ...extra })
+const work = (sec, rel, folder, extra = {}) => ({ id: model.keyIn(sec, rel), title: rel, path: '', folder, is_folder: false, items: [{ rel: rel.split('/').at(-1) }], media: [], size: 0, added: 0, cloud: 0, year: null, ...extra })
 // An Event: its id is its Photos folder's key (the Section's id in a Photos Section), `#`, the
 // stem of its first photo.
 const event = (place, stem, folder) => ({ id: `${place}#${stem}`, title: stem, path: '', folder, is_folder: false, items: [{ rel: `${stem}.jpg` }], media: [], size: 0, added: 0, cloud: 0, year: null, event: true })

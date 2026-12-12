@@ -1,6 +1,6 @@
 <script lang="ts">
   // A subfolder as a tile: up to four covers or frames from inside it and how many Works it holds (`decisions/2026/09/29/folder-shows-own-works-and-one-box-shape.md`).
-  import type { Marks, Thumb, Work } from './api'
+  import type { Marks, Thumb, Work } from './model'
   import { thumbSrc } from './api'
   import { S } from './strings'
   import Icon, { type IconName } from './Icon.svelte'

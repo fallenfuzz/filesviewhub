@@ -1,8 +1,8 @@
 // Where the folders shown in a Section are on disk: titles drop numbers and marks, so a folder
 // shown is found by the Works and unlisted files under it. No runes, so `npm test` can load it
 // (scripts/folders.test.mjs).
-import type { Section, Work } from './api'
-import { eventPlace, relIn } from './api'
+import type { Section, Work } from './model'
+import { eventPlace, relIn } from './model'
 
 /** The folder on disk a Work is in, as a path from its Section's folder: an Event's is its Photos
  * folder (scan.rs `place_of`), '' in a Photos Section, whose years and months are no folders. */

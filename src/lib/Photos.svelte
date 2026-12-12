@@ -5,7 +5,8 @@
   // of the day. Pointing at a month skims through its events; pointing at an event skims through
   // its photos. Every count is of files, read through the Lens (photos.ts).
   import { onMount } from 'svelte'
-  import { clock, span, thumbSrc, type Detail, type Item, type Marks, type Thumb, type Work } from './api'
+  import { thumbSrc } from './api'
+import { clock, span, type Detail, type Item, type Marks, type Thumb, type Work } from './model'
   import { choiceOf, isSetAside, stepsAt, type Notes } from './review'
   import { dayKey, isClip, panelWidth, photoThumb, photoThumbId, type Lens } from './photos'
   import { openMenu, type MenuItem } from './menus.svelte'

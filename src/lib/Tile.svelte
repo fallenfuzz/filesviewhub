@@ -2,7 +2,8 @@
   // A Work's picture box, as the Hub draws it: the thumbnail on a plain background with the
   // Section colour on top, or a generated tile tinted by its folder. A video's strip of frames
   // steps along as the pointer crosses it.
-  import { glued, thumbSrc, type Thumb } from './api'
+  import { thumbSrc } from './api'
+import { glued, type Thumb } from './model'
   import { S } from './strings'
 
   let { thumb, color, title, parent = '', meta = '', progress = 0, tall = false, cloud = false, band = false }: {

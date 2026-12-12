@@ -3,7 +3,8 @@
   // a folder unticked inside a ticked one is left out. A drive takes a tick as a folder does, except
   // the system drive and Computer, where only folders can be ticked.
   import { onMount } from 'svelte'
-  import { api, size, type Drive, type Folder } from './api'
+  import { api } from './api'
+import { size, type Drive, type Folder } from './model'
   import { S } from './strings'
   import TreeNode from './TreeNode.svelte'
   import { setCaseKept } from './folders.svelte'

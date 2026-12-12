@@ -4,7 +4,8 @@
   // with the Settings switch, what is unlisted inside it. The Mark is set here by hand; ticking
   // everything offers it but never sets it (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`).
   import { onMount } from 'svelte'
-  import { api, clock, doneWord, glued, grid, keyOf, mains, metaOf, place, shownOf, size, tickable, tickKeys, unit, type Detail, type Item, type Mark, type Marks, type Section, type Thumb, type Work } from './api'
+  import { api } from './api'
+import { clock, doneWord, glued, grid, keyOf, mains, metaOf, place, shownOf, size, tickable, tickKeys, unit, type Detail, type Item, type Mark, type Marks, type Section, type Thumb, type Work } from './model'
   import { asideIn, choiceOf, isSetAside, reviewState, type Notes } from './review'
   import { ask } from './ask.svelte'
   import { S } from './strings'

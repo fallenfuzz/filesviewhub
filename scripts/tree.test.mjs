@@ -11,7 +11,7 @@ import { runnerImport } from 'vite'
 
 const load = async f => (await runnerImport(fileURLToPath(new URL(`../src/lib/${f}`, import.meta.url)))).module
 const { Tree } = await load('tree.ts')
-const { natural, keyOf } = await load('api.ts')
+const { natural, keyOf } = await load('model.ts')
 const { orphansOf, sectionOf } = await load('orphans.ts')
 const p = await load('packed.ts')
 const { byPlace } = await load('search.ts')

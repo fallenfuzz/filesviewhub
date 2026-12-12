@@ -1,5 +1,5 @@
 // Every word the app shows, in one place, so another language is one more file.
-import type { Kind } from './api'
+import type { Kind } from './model'
 
 // WebView2 draws the window on Windows only, where the app blocks its connections (WEBVIEW_ARGS in
 // lib.rs); on macOS and Linux it is WebKit, which takes none of those blocks.

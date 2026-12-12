@@ -1,7 +1,8 @@
 // How the window looks: column widths, each Section's view at each level, card size, the cards' order per Section and on Home, autohide, unlisted files,
 // merged Sections, the subfolder rows left open, how the Log and Programs lists show, what the Photos view shows and whether the backup reminder was put away. Kept in settings.json, so it travels with StoredData (`decisions/2026/10/07/app-data-in-storeddata-next-to-the-app.md`).
 import { readSort } from './sort'
-import { api, type CardSize, type LogView, type ProgramsView, type Ui } from './api'
+import { api } from './api'
+import type { CardSize, LogView, ProgramsView, Ui } from './model'
 
 export const ui = $state<{
   colw: Record<string, number>; views: Record<string, Record<string, string>>; size: CardSize; autohide: boolean; unlisted: boolean; merge: Record<string, string>

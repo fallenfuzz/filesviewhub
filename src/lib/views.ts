@@ -2,7 +2,7 @@
 // kept per Section and level in settings.json (`ui.views`); a missing one is the level's first
 // view, its default. A plain module: the picks are passed in.
 // Only views the app draws are listed: a new view goes in here when it is built.
-import type { Kind, Section } from './api'
+import type { Kind, Section } from './model'
 
 export type LevelId = 'section' | 'folder' | 'work' | 'years' | 'year' | 'month' | 'day'
 export interface Level { id: LevelId; views: string[] }

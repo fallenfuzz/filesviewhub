@@ -2,7 +2,8 @@
   // Settings, Programs: every type in the catalog with the program it opens in (programs.rs), in
   // two views the person picks: Table (by kind) and By program.
   import { onMount, tick } from 'svelte'
-  import { api, type Program, type ProgramList, type ProgramRow, type ProgramsView } from './api'
+  import { api } from './api'
+import type { Program, ProgramList, ProgramRow, ProgramsView } from './model'
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
 

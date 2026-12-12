@@ -2,7 +2,7 @@
 // another, whose Works and files then list as one, under its name. The setting is kept in
 // settings.json as a map from a Section's id to the id of the one it shows inside (`ui.merge`).
 // This is the one place that reads it: every other file asks these functions.
-import type { Section } from './api'
+import type { Section } from './model'
 
 /** Show inside, by Section id: the id of the Section each one shows inside. */
 export type Inside = Record<string, string>

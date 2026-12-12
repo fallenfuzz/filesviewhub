@@ -1,7 +1,7 @@
 // Review in a Photos Section (`decisions/2026/10/04/sorting-ends-in-a-move-script-never-a-delete.md`, `decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`): which Photos wait for a choice, and the steps that
 // go through them. The suggestions come from the Rust core (shots.rs); the choices are kept with
 // the Marks.
-import { eventPlace, inside, keyIn, place, relIn, type Catalog, type Item, type Marks, type Note, type PhotoPlace, type Work } from './api'
+import { eventPlace, inside, keyIn, place, relIn, type Catalog, type Item, type Marks, type Note, type PhotoPlace, type Work } from './model'
 
 export type Notes = Record<string, Note>
 

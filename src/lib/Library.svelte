@@ -23,9 +23,10 @@
   // narrow any view; Back and Forward walk the views seen (`decisions/2026/09/29/folder-shows-own-works-and-one-box-shape.md`, `decisions/2026/09/30/hub-lists-every-file.md`, `decisions/2026/10/05/checked-folders-on-any-drive.md`).
   import { tick, untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import type { Catalog, Detail, Item, KindPreview, LastMove, Marks, MoveScope, PhotoPlace, Reason, Section, Suggestion, Tab, Thumb, Unlisted, Work, CoverTarget } from './api'
+  import type { Catalog, Detail, Item, KindPreview, LastMove, Marks, MoveScope, PhotoPlace, Reason, Section, Suggestion, Tab, Thumb, Unlisted, Work, CoverTarget } from './model'
   import { showError, showToast } from './toast.svelte'
-  import { api, COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './api'
+  import { api } from './api'
+import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './model'
   import { KINDS, S } from './strings'
   import { saveUi, setViews, ui } from './ui.svelte'
   import { LEVELS, picksFor, viewOf } from './views'

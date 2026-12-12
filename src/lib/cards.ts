@@ -2,8 +2,8 @@
 // lists by Mark, by date added and by date opened, the filters, search and the counts. A plain
 // module (`scripts/cards.test.mjs`): `Library.svelte` passes the catalog, the Marks and the view
 // in and draws what comes out.
-import type { Catalog, Marks, Section, Work } from './api'
-import { keptOf, relIn, tickable, tickKeys, ticksOf } from './api'
+import type { Catalog, Marks, Section, Work } from './model'
+import { keptOf, relIn, tickable, tickKeys, ticksOf } from './model'
 import { insideOf, partsOf, type Inside } from './inside'
 import { byPlace, score, words } from './search'
 

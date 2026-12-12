@@ -1,7 +1,7 @@
 // The order of the cards: by name, date added, length or last opened, either way, picked per Section and
 // for Home in View. No runes, so `npm test` can load it (scripts/sort.test.mjs).
-import type { Detail, Work } from './api'
-import { mains, natural } from './api'
+import type { Detail, Work } from './model'
+import { mains, natural } from './model'
 
 export type SortBy = 'name' | 'added' | 'length' | 'opened'
 /** A pick as kept in settings.json: `name`, `added`, `length` or `opened`, with `-` before it the other way. */

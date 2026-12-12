@@ -1,7 +1,7 @@
 // Search as the Hub does it: every word must match, case, accents and ё aside. A match on the
 // title ranks first, then on the Work's own text (year, formats, Media, its lessons and tracks,
 // its file names), then on its folders. Folded text is kept per Work, so a key press folds nothing.
-import { fold, mains, natural, type Unlisted, type Work } from './api'
+import { fold, mains, natural, type Unlisted, type Work } from './model'
 
 export const words = (q: string) => fold(q).split(/\s+/).filter(Boolean)
 

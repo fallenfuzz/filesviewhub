@@ -1,11 +1,11 @@
 // A card made of copies of one Work in a merged Section, run by `npm test`: Vite loads
-// api.ts as the app does, so the test reads the same code.
+// model.ts as the app does, so the test reads the same code.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { runnerImport } from 'vite'
 
-const { module: a } = await runnerImport(fileURLToPath(new URL('../src/lib/api.ts', import.meta.url)))
+const { module: a } = await runnerImport(fileURLToPath(new URL('../src/lib/model.ts', import.meta.url)))
 
 const D = 'AAAA0001:Courses/Guitar/', E = 'BBBB0002:Courses/Guitar/'
 const marks = (m, ticks = {}) => ({ v: 2, marks: m, ticks })

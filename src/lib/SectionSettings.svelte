@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Kind } from './api'
+  import type { Kind } from './model'
   /** What the person chose in Section settings: the name, the kind (null: the app guesses), the Section it shows inside ('' its own), and in a Photos Section the kinds changed of its top-level folders, by path (null: Same as the Section). */
   export interface SectionChange { name: string; kind: Kind | null; merge: string; folders: Record<string, Kind | null>; renamed: boolean; rekind: boolean; remerge: boolean }
   /** What the person chose in Folder settings (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`): its own kind (null: Same as the folder above). */
@@ -17,7 +17,8 @@
   // A Photos Section shows no folders (`decisions/2026/10/08/photos-is-a-section-kind-in-the-app.md`), so its Section settings has a tab more, Folders
   // with other things: each top-level folder with a kind of its own, or Make it a Section (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
   import { onMount, tick, untrack } from 'svelte'
-  import { api, COLORS, natural, place, type Catalog, type KindPreview, type Section } from './api'
+  import { api } from './api'
+import { COLORS, natural, place, type Catalog, type KindPreview, type Section } from './model'
   import { KINDS, S } from './strings'
   import { ui } from './ui.svelte'
   import { holdsOthers, insideOf, placesFor } from './inside'

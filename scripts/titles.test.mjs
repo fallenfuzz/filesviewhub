@@ -1,11 +1,11 @@
 // A kept leading number stays on the line of the word after it, run by `npm test`: Vite
-// loads api.ts as the app does, so the test reads the same code.
+// loads model.ts as the app does, so the test reads the same code.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { runnerImport } from 'vite'
 
-const { module: a } = await runnerImport(fileURLToPath(new URL('../src/lib/api.ts', import.meta.url)))
+const { module: a } = await runnerImport(fileURLToPath(new URL('../src/lib/model.ts', import.meta.url)))
 const NB = '\u00a0'
 
 test('a kept number is glued to the word after it', () => {

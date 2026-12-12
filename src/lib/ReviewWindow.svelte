@@ -4,7 +4,8 @@
   // thumbnails itself, and tells the main window what changed (`api.tellReview`).
   import { onMount } from 'svelte'
   import { getCurrentWindow, Window } from '@tauri-apps/api/window'
-  import { api, type Catalog, type Item, type Marks, type MoveScope, type PhotoPlace, type ReviewRequest, type Thumb, type Thumbs, type Work } from './api'
+  import { api } from './api'
+import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb, Thumbs, Work } from './model'
   import { asideIn, photoKey, placeOf, waitsAgain, inReview, type Notes } from './review'
   import Review from './Review.svelte'
   import MoveAside from './MoveAside.svelte'

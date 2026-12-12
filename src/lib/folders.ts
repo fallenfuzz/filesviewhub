@@ -3,8 +3,8 @@
 // folder's Section id, `/`, its path in the Section, which is how its Works' ids start. The
 // nearest folder with a setting wins, for the kind and for each level's view. A plain module:
 // the settings come in as `FolderRules`; `folders.svelte.ts` holds them and passes them.
-import type { Catalog, FolderSetting, Kind, Section, Suggestion, Work } from './api'
-import { keyIn, place } from './api'
+import type { Catalog, FolderSetting, Kind, Section, Suggestion, Work } from './model'
+import { keyIn, place } from './model'
 import { diskOf, relsOf } from './rels'
 import { partsOf, shownIdOf, type Inside } from './inside'
 import { LEVELS, viewIn, type LevelId, type Picks } from './views'

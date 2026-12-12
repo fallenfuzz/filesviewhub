@@ -1,6 +1,6 @@
 // The Folder kinds as the window holds them: the rune store over `folders.ts`, whose rules it
 // calls with the settings read last (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
-import type { Catalog, Drive, FolderSetting, Section, Settings, Suggestion } from './api'
+import type { Catalog, Drive, FolderSetting, Section, Settings, Suggestion } from './model'
 import * as F from './folders'
 import { ui } from './ui.svelte'
 import type { LevelId } from './views'

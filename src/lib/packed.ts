@@ -5,7 +5,7 @@
 // an unlisted file's folder titles and reason the file's before it. `scripts/packed.fixture.json`
 // holds samples in both forms, written by the core's tests, and `scripts/packed.test.mjs` checks
 // this file against it.
-import { keyIn, type Item, type Reason, type Role, type Section, type Unlisted, type Work } from './api'
+import { keyIn, type Item, type Reason, type Role, type Section, type Unlisted, type Work } from './model'
 
 export interface CItem { r: string; n?: string; p?: string; e?: string; s: number; m: number; c?: boolean; k?: string; K?: boolean; t?: string; g?: string; o?: Role; l?: string; at?: number }
 export interface CWork { d?: string; p?: string; id?: string; t?: string; f?: string[]; F?: boolean; i: CItem[]; md?: string[]; s?: number; a?: number; c?: number; y?: number; tk?: [number, number]; ev?: boolean; do?: boolean }

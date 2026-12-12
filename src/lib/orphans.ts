@@ -1,6 +1,6 @@
 // Orphaned Marks (`decisions/2026/09/30/work-id-is-its-path.md`): Marks and Ticks whose Work or item is gone from the catalog, usually
 // after a rename or move. Never matched automatically: Works that may be the same are only offered.
-import { inside, keyOf, type Catalog, type Marks, type Section, type Work } from './api'
+import { inside, keyOf, type Catalog, type Marks, type Section, type Work } from './model'
 
 export interface Orphans {
   /** Works gone with their Mark or Ticks. */

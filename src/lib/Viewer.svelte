@@ -5,7 +5,8 @@
   // the cloud shows its thumbnail and opens in the system's program instead; a file only in the
   // cloud opens after the person agrees to download it (App.svelte openFile).
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { glued, thumbSrc, type Item, type Thumb } from './api'
+  import { thumbSrc } from './api'
+import { glued, type Item, type Thumb } from './model'
   import { isClip } from './photos'
   import { S } from './strings'
 

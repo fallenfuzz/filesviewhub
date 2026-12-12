@@ -2,8 +2,8 @@
   // A Work as a card (or a row, at the compact size), as the Hub shows it: picture, mark badge,
   // title with its year, how far along it is, its other formats, and where it lives.
   import { tick } from 'svelte'
-  import type { Detail, Mark, Thumb, Work } from './api'
-  import { doneWord, firstFile, glued, hasDialog, mains, metaOf, place, size, span, tickable, tickKeys } from './api'
+  import type { Detail, Mark, Thumb, Work } from './model'
+  import { doneWord, firstFile, glued, hasDialog, mains, metaOf, place, size, span, tickable, tickKeys } from './model'
   import { S } from './strings'
   import Tile from './Tile.svelte'
   import Icon from './Icon.svelte'

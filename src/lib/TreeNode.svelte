@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, type Folder } from './api'
+  import { api } from './api'
+import type { Folder } from './model'
   import { S } from './strings'
   import Self from './TreeNode.svelte'
 

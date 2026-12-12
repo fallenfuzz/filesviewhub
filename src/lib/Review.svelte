@@ -5,7 +5,8 @@
   // step ends on what was set aside, what was skipped and Move (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`).
   import { tick, untrack, type Snippet } from 'svelte'
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { api, keyOf as tickKey, size, thumbSrc, type Catalog, type Item, type Marks, type MoveScope, type PhotoPlace, type Thumb, type Work } from './api'
+  import { api, thumbSrc } from './api'
+import { keyOf as tickKey, size, type Catalog, type Item, type Marks, type MoveScope, type PhotoPlace, type Thumb, type Work } from './model'
   import { asideIn, canGoOn, choiceOf, choosable, isSetAside, keptIn, photoKey, placeOf, sharpRanks, stepsAt, waiting, workOf, type Elsewhere, type Notes, type Step } from './review'
   import { openMenu } from './menus.svelte'
   import { S } from './strings'

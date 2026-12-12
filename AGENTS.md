@@ -71,15 +71,14 @@ Linux ships as an AppImage.
   page counts; `covers.rs` covers stored inside books and Office files; `pdf.rs` the PDFium child
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
-  `programs.rs` the program each type opens in; `logs.rs` the logs read for Settings, Log, the log
-  plugin's setup and the logger that holds what is logged before the log starts; `keeper.rs` the
+  `programs.rs` the program each type opens in; `logs.rs` Settings, Log, the log plugin's setup and
+  the logger that holds what is logged before the log starts; `keeper.rs` the
   catalog, the settings and every change to the catalog; `lib.rs` commands.
-- `src/` (Svelte UI): the view levels of each kind and the views built in `lib/views.ts`; the
+- `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the view levels of each kind and the views built in `lib/views.ts`; the
   cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
   views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
-  folders with their Works and files in `lib/tree.ts` (one pass per Section; checked by
-  `scripts/tree.test.mjs`); the catalog's parts made whole in `lib/packed.ts` (checked against
-  `scripts/packed.fixture.json`, which the Rust tests write); their made-up samples in
+  folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts` (checked against
+  `scripts/packed.fixture.json`); their made-up samples in
   `lib/Sample.svelte`; menu items built in `lib/Library.svelte` (Photos' years, months and Events
   too, handed to `lib/Photos.svelte`); Review is `lib/Review.svelte`, in its own window
   `lib/ReviewWindow.svelte` (`decisions/2026/10/27/review-has-its-own-window.md`); Choose a cover…

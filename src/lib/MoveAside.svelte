@@ -5,7 +5,8 @@
   // first (`decisions/2026/10/08/the-app-saves-the-move-script-for-its-own-system.md`). Both take only the photos ticked.
   import { onMount } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import { api, eventPlace, thumbSrc, type Catalog, type Item, type MoveScope, type Moved, type MovePlan, type PhotoPlace, type Thumb, type Work } from './api'
+  import { api, thumbSrc } from './api'
+import { eventPlace, type Catalog, type Item, type MoveScope, type Moved, type MovePlan, type PhotoPlace, type Thumb, type Work } from './model'
   import { dayKey, photoThumb, photoThumbId } from './photos'
   import { S } from './strings'
 

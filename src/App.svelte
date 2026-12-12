@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flushSync, onMount } from 'svelte'
-  import { api, ago, firstFile, hasDialog, keyIn, newRound, place, relIn, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Catalog, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumb, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/api'
+  import { api, newRound } from './lib/api'
+import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Catalog, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumb, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
   import { KINDS, S } from './lib/strings'
   import TitleBar from './lib/TitleBar.svelte'
   import FolderTree from './lib/FolderTree.svelte'

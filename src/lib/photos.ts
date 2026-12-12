@@ -1,7 +1,7 @@
 // What the Photos view shows (`decisions/2026/10/08/photos-is-a-section-kind-in-the-app.md`), as the Photos prototype does: photos and clips or one of
 // them, Best only or All, and one filter on Review's suggestions. Every count, shade and list in
 // the view reads it, so they all count files, never events.
-import { keyOf, type Item, type Marks, type Thumb, type Work } from './api'
+import { keyOf, type Item, type Marks, type Thumb, type Work } from './model'
 import { choiceOf, suggested, waiting, type Notes } from './review'
 
 const CLIPS = new Set(['mp4', 'mov', 'm4v', '3gp', 'avi', 'mkv', 'webm', 'wmv', 'mpg', 'mpeg', 'ts', 'flv', 'vob', 'insv', 'lrv'])
