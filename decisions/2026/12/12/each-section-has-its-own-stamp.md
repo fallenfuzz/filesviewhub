@@ -31,7 +31,8 @@ that reads one Section would send the whole catalog each time (issue #24).
 
 ## Risks
 
-- A read of a large Section compares its Works once more: one pass, measured with the stalls check.
+- A read compares each Section's Works once more: 8 ms for 150,000 equal Works in a release
+  build, in the read's own thread, never the page's.
 - The page must keep the Works it holds with the stamp they came with; a Section it holds under a
   wrong stamp would show old cards until the next change to it.
 

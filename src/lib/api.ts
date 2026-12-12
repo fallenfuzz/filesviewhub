@@ -1,8 +1,8 @@
 // The Rust core's commands and the shapes they return (src-tauri/src/lib.rs, scan.rs, store.rs).
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
-import { sectionOf, unpack, unpackUnlisted, type CUnlisted, type CWork, type Heads } from './packed'
-import type { BackupFile, Catalog, Choice, Chosen, CoverResults, Detail, Drive, Folder, Imported, Info, Kind, KindPreview, LastMove, LogEntry, Mark, Marks, MovePlan, Moved, Picked, ProgramList, ReviewNews, ReviewRequest, Section, Settings, Sorting, Suggestion, Thumbs, Ui, Unlisted, Work } from './model'
+import type { CUnlisted, CWork, Heads } from './packed'
+import type { BackupFile, Choice, Chosen, CoverResults, Detail, Drive, Folder, Imported, Info, Kind, KindPreview, LastMove, LogEntry, Mark, Marks, MovePlan, Moved, Picked, ProgramList, ReviewNews, ReviewRequest, Section, Settings, Sorting, Suggestion, Thumbs, Ui } from './model'
 export const api = {
   drives: () => invoke<Drive[]>('drives'),
   /** The app's own licence, and notices.json as text when it is there. */
@@ -13,11 +13,14 @@ export const api = {
   setUi: (ui: Ui) => invoke<void>('set_ui', { ui }),
   picked: () => invoke<Picked>('picked'),
   setFolders: (checked: string[], unchecked: string[]) => invoke<Settings>('set_folders', { checked, unchecked }),
-  catalog: async () => whole(await invoke<Heads>('catalog')),
-  scan: async (only: string | null = null, under: string[] | null = null) => whole(await invoke<Heads>('scan', { only, under })),
+  // The catalog's commands are the catalog store's (`store.ts`): a window asks it, never these.
+  catalog: () => invoke<Heads>('catalog'),
+  catalogPart: (stamp: number, id: string, from: number) => invoke<CWork[]>('catalog_part', { stamp, id, from }),
+  catalogUnlisted: (stamp: number, id: string, from: number) => invoke<CUnlisted[]>('catalog_unlisted', { stamp, id, from }),
+  scan: (only: string | null = null, under: string[] | null = null) => invoke<Heads>('scan', { only, under }),
   /** Marks the Sections on a drive unplugged since they were read not connected; their ids. */
   drivesAway: () => invoke<string[]>('drives_away'),
-  forgetFolder: async (id: string) => whole(await invoke<Heads>('forget_folder', { id })),
+  forgetFolder: (id: string) => invoke<Heads>('forget_folder', { id }),
   /** Sets a Section's kind, and its name only with `rename`. */
   setSection: (id: string, name: string | null, kind: Kind | null, rename: boolean) => invoke<Settings>('set_section', { id, name, kind, rename }),
   /** A Section's cards as `kind`, or as the kind the app would guess with null; reads no folder, saves nothing. */
@@ -37,7 +40,7 @@ export const api = {
   setOffered: (id: string, offered: boolean) => invoke<Settings>('set_offered', { id, offered }),
   /** Folders whose own kind was dropped at a read, renamed or moved on disk: (Section name, folder name). */
   onKindsLost: (f: (lost: [string, string][]) => void) => listen<[string, string][]>('kinds-lost', e => f(e.payload)),
-  renameSection: async (id: string, name: string | null) => whole(await invoke<Heads>('rename_section', { id, name })),
+  renameSection: (id: string, name: string | null) => invoke<Heads>('rename_section', { id, name }),
   marks: () => invoke<Marks>('marks'),
   setMark: (id: string, mark: 'next' | 'done' | null) => invoke<Marks>('set_mark', { id, mark }),
   /** Many Marks at once, each as given or none. */
@@ -104,39 +107,6 @@ export const api = {
   tellCatalog: () => emit('catalog-news'),
   onCatalogNews: (f: () => void) => listen('catalog-news', () => f()),
   onScanProgress: (f: (p: { section: string; files: number }) => void) => listen<{ section: string; files: number }>('scan-progress', e => f(e.payload)),
-}
-
-/** What a part asked for says when the catalog changed since its heads were sent (lib.rs `CHANGED`). */
-const CHANGED = 'The catalog changed while it was sent.'
-
-/** The catalog from its heads: each Section's Works and unlisted files are asked for in parts and
- * made whole, so no reply nears the longest string the page holds. A catalog changed
- * meanwhile starts again. */
-async function whole(heads: Heads): Promise<Catalog> {
-  for (let tries = 0; ; tries++) {
-    try {
-      const sections: Section[] = []
-      for (const h of heads.sections) {
-        const works: Work[] = []
-        while (works.length < h.w) {
-          const part = await invoke<CWork[]>('catalog_part', { stamp: h.stamp ?? 0, id: h.id, from: works.length })
-          if (!part.length) throw CHANGED
-          unpack(h, part, works)
-        }
-        const unlisted: Unlisted[] = []
-        while (unlisted.length < h.u) {
-          const part = await invoke<CUnlisted[]>('catalog_unlisted', { stamp: h.stamp ?? 0, id: h.id, from: unlisted.length })
-          if (!part.length) throw CHANGED
-          unpackUnlisted(h, part, unlisted)
-        }
-        sections.push(sectionOf(h, works, unlisted))
-      }
-      return { v: heads.v, sections }
-    } catch (e) {
-      if (String(e) !== CHANGED || tries >= 5) throw e
-      heads = await invoke<Heads>('catalog')
-    }
-  }
 }
 
 // Thumbnails are served as never changing; one made again under the same key needs a new address.

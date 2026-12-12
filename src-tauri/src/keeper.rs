@@ -35,8 +35,8 @@ pub struct Keeper {
     data: PathBuf,
     catalog: Mutex<Catalog>,
     settings: Mutex<Settings>,
-    /// Raised, under the catalog's lock, each time its Works change: a part the page asks for
-    /// names the catalog it began with.
+    /// Raised, under the catalog's lock, each time its Works change: a Section a read changed takes
+    /// it as its own stamp (`sections`).
     stamp: AtomicU64,
     /// Each Section's stamp: the catalog's stamp when a read last changed its Works or unlisted
     /// files; none (0) for a Section no read has changed since the app started. Taken only while

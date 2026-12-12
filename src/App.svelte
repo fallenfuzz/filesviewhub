@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { flushSync, onMount } from 'svelte'
+  import { flushSync, onMount, untrack } from 'svelte'
   import { api, newRound } from './lib/api'
-import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Catalog, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumb, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
+  import { held, store } from './lib/store.svelte'
+  import { findWork } from './lib/store'
+  import { shownSections } from './lib/cards'
+  import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
   import { KINDS, S } from './lib/strings'
   import TitleBar from './lib/TitleBar.svelte'
   import FolderTree from './lib/FolderTree.svelte'
@@ -25,18 +28,16 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
 
   let ready = $state(false)
   let hasFolders = $state(false)
-  // Raw, not a deep proxy: a proxy per Work, folder and file of a 150,000-card Section held the page
-  // for seconds after each read. A change is a new catalog, never an edit in place.
-  let catalog = $state.raw<Catalog>({ v: 1, sections: [] })
-  // Raw too, and for the same reason: a deep proxy made a signal for each Work looked up, 600,000
-  // of them in a Section that size. Every change is a new Marks from the core.
-  let marks = $state.raw<Marks>({ v: 2, marks: {}, ticks: {} })
-  let thumbs = $state<Record<string, Thumb>>({})
+  // The catalog, the Marks and the thumbnails are the catalog store's (`lib/store.ts`): every
+  // change goes through `store`, and this window reads them from `held`.
+  const catalog = $derived(held.catalog)
+  const marks = $derived(held.marks)
+  const thumbs = $derived(held.thumbs)
   /** What Choose a cover… is open for (`decisions/2026/10/22/covers-are-chosen-never-fetched-by-themselves.md`). */
   let coverFor = $state<CoverTarget | null>(null)
   let details = $state<Record<string, Detail>>({})
   let lib = $state<ReturnType<typeof Library>>()
-  let thumbsLeft = $state(0)
+  const thumbsLeft = $derived(held.thumbsLeft)
   let info = $state<Info | null>(null)
   let query = $state('')
   let reading = $state('')
@@ -46,6 +47,14 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
   function fail(e: unknown) { error = e instanceof Error ? e.message : String(e); showError(error) }
   function clearError() { error = ''; hideError() }
   let opened = $state<{ w: Work; s: Section } | null>(null)
+  // After a new catalog the open Work is found again by its id, in its Section as shown; when it
+  // is gone its dialog closes.
+  $effect(() => {
+    const c = catalog
+    untrack(() => {
+      if (opened) opened = findWork(shownSections(c, ui.merge, () => marks), [opened.w.id, ...(opened.w.copies ?? [])], opened.s.id) ?? null
+    })
+  })
   let settingsTab = $state<Tab | null>(null)
   /** The Section whose settings are open. */
   let sectionOpen = $state<Section | null>(null)
@@ -84,9 +93,9 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     })
     // The Review window's news: choices made, a move, or Review closed with photos marked.
     const unReview = api.onReviewNews(async news => {
-      marks = await api.marks()
-      // Review's read of the folder said its progress here too: it is over.
-      if (news.what === 'moved') { reading = ''; catalog = await api.catalog(); setThumbs(await api.thumbs()); await sort() }
+      await store.loadMarks()
+      // Review's read of the folder said its progress here too: it is over. Only that Section is sent.
+      if (news.what === 'moved') { reading = ''; await store.load(); await store.loadThumbs(); await sort() }
       const w = news.what === 'closed' && news.n ? catalog.sections.flatMap(s => s.works).find(x => x.id === news.work) : undefined
       const p = w && placeOf(catalog, w)
       if (news.what === 'closed' && p) showToast(S.reviewKept(news.n), undefined, { label: S.moveShort, run: () => (movingAside = { place: p }) })
@@ -104,9 +113,9 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
       api.drives().then(setCaseKept).catch(() => {})
       // A failed save must not stop the app opening: the views apply for this session anyway.
       if (adoptFolders(st.folders.map(folderId))) saveUi().catch(() => {})
-      catalog = await api.catalog()
-      marks = await api.marks()
-      setThumbs(await api.thumbs())
+      await store.load()
+      await store.loadMarks()
+      await store.loadThumbs()
       details = await api.details()
       await sort()
       info = await api.info()
@@ -127,13 +136,8 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
   })
 
   function got(t: Thumbs) {
-    for (const x of t.done) thumbs[x.id] = x
     if (!t.left && thumbsLeft) api.info().then(i => (info = i)) // the cache grew
-    thumbsLeft = t.left
-  }
-  function setThumbs(t: Thumbs) {
-    thumbs = Object.fromEntries(t.done.map(x => [x.id, x]))
-    thumbsLeft = t.left
+    store.gotThumbs(t)
   }
 
   /** Reads every checked folder again, or one Section or folder; false when the read failed. A
@@ -142,11 +146,11 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     clearError()
     reading = S.reading(under.at(-1) ?? only?.name ?? 'folders', 0)
     let ok = true
-    try { catalog = await api.scan(only?.id ?? null, under) } catch (e) { if (quiet) error = e instanceof Error ? e.message : String(e); else fail(e); ok = false }
+    try { await store.read(only?.id ?? null, under) } catch (e) { if (quiet) error = e instanceof Error ? e.message : String(e); else fail(e); ok = false }
     if (ok) api.tellCatalog()
     // A read of one folder leaves the Sections' read times as they were: the status bar names it.
     if (ok) partRead = under.length ? { name: place(under.at(-1)!), at: Date.now() / 1000 } : null
-    setThumbs(await api.thumbs())
+    await store.loadThumbs()
     await sort()
     reading = ''
     info = await api.info()
@@ -155,27 +159,27 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
   async function rethumb(ids: string[]) {
     await api.rebuildThumbs(ids)
     newRound()
-    setThumbs(await api.thumbs())
+    await store.loadThumbs()
   }
   /** Removes a chosen cover (Remove this cover, Not this cover): the card or tile shows what its
    *  files give again, and Undo puts it back. */
   async function removeCover(ids: string[]) {
     try {
       const gone = await api.removeCover(ids)
-      setThumbs(await api.thumbs())
+      await store.loadThumbs()
       if (Object.keys(gone).length) showToast(S.coverRemoved, () => restoreCover(gone))
     } catch (e) { fail(e) }
   }
   async function restoreCover(gone: Record<string, Chosen>) {
     try {
       await api.restoreCover(gone)
-      setThumbs(await api.thumbs())
+      await store.loadThumbs()
     } catch (e) { fail(e) }
   }
   /** A cover was chosen in the picker: its thumbnail arrives with the next batch. */
   async function coverChosen() {
     coverFor = null
-    setThumbs(await api.thumbs())
+    await store.loadThumbs()
     showToast(S.coverSet)
   }
   async function firstSave() {
@@ -193,7 +197,7 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     loadFolders(st)
     // A cache move plans the thumbnails again.
     if (again) await rescan()
-    else setThumbs(await api.thumbs())
+    else await store.loadThumbs()
   }
   async function mark(m: 'next' | 'done' | null) {
     if (opened) await markWork(opened.w, m)
@@ -227,9 +231,7 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
   async function drivesAway() {
     if (!ready || reading) return
     // Only those Sections change, so a rename or a removal made meanwhile stays.
-    const ids = await api.drivesAway().catch(() => [] as string[])
-    if (catalog.sections.some(s => s.online && ids.includes(s.id)))
-      catalog = { ...catalog, sections: catalog.sections.map(s => (ids.includes(s.id) ? { ...s, online: false } : s)) }
+    await store.drivesAway().catch(() => {})
   }
   /** Opens a file; a file of Work `w` puts the Work first on Home's Recently opened. */
   async function openFile(path: string, w?: Work) {
@@ -242,12 +244,12 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
         if (!await ask(S.downloadSure(path.replace(/^.*[\\/]/, ''), size(cloud)), S.downloadOpen)) return
         await api.open(path, true)
       }
-      if (w) marks = await api.setOpened(w.id)
+      if (w) store.setMarks(await api.setOpened(w.id))
     } catch (e) { fail(e) }
   }
   async function clearOpened() {
     if (!await ask(S.clearOpenedSure, S.clear, true)) return
-    try { marks = await api.clearOpened() } catch (e) { fail(e) }
+    try { store.setMarks(await api.clearOpened()) } catch (e) { fail(e) }
   }
   async function reveal(path: string, open = false) {
     clearError()
@@ -261,24 +263,24 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     // The toast says what the counts will: it waits for Review, or it stays, and only offers Not
     // needed when a step of Review shows it (a lone Junk photo is in none, `decisions/2026/10/21/junk-alone-never-waits-for-review.md`).
     const waits = waitsAgain(i, w, notes, marks), shown = inReview(i, w, notes, marks)
-    try { marks = await api.forgetReview([key]) } catch (e) { showError(e); return }
-    showToast((waits ? S.reviewAgainDone : shown ? S.reviewAgainKept : S.reviewAgainStays)(i.name), async () => { marks = await api.restoreReview({ [key]: old }) })
+    try { store.setMarks(await api.forgetReview([key])) } catch (e) { showError(e); return }
+    showToast((waits ? S.reviewAgainDone : shown ? S.reviewAgainKept : S.reviewAgainStays)(i.name), async () => { store.setMarks(await api.restoreReview({ [key]: old })) })
   }
   async function forget(s: Section) {
     // The Sections split out of it, at any depth, go with it (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
     const inside = (id: string): string[] => catalog.sections.filter(x => x.split_from === id).flatMap(x => [x.name, ...inside(x.id)])
     if (!await ask(S.removeSure(s.name, inside(s.id)), S.removeFolder, true)) return
-    catalog = await api.forgetFolder(s.id)
+    await store.forget(s.id)
     hasFolders = (await api.settings()).folders.length > 0
   }
   /** A Mark lands on the Work's own id; clearing one on a merged card clears every copy, so the
    * card is left unmarked. A write that fails says so and reloads the Marks. */
   async function markWork(w: Work, m: 'next' | 'done' | null) {
     try {
-      for (const id of m ? [w.id] : markedIds(w, marks)) marks = await api.setMark(id, m)
+      for (const id of m ? [w.id] : markedIds(w, marks)) store.setMarks(await api.setMark(id, m))
     } catch (e) {
       showError(e)
-      marks = await api.marks()
+      await store.loadMarks()
     }
   }
   /** One Mark on several cards at once, as `markWork` sets it on each, saved in one write;
@@ -296,18 +298,18 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     const n = m ? ws.length : ws.filter(w => markedIds(w, marks).some(id => id in now)).length
     const word = new Set(ws.map(doneWord)).size === 1 ? doneWord(ws[0]) : S.done
     try {
-      marks = await api.putMarks(now)
+      store.setMarks(await api.putMarks(now))
       showToast(m ? S.markedMany(n, m === 'next' ? S.next : word) : S.clearedMany(n), async () => {
         // Only the Marks still as this change left them: one changed since keeps its new Mark.
         const back = Object.fromEntries(Object.entries(old).filter(([id]) => {
           const is = marks.marks[id], was = now[id]
           return was ? is?.m === was.m && is.at === was.at : !is
         }))
-        try { marks = await api.putMarks(back) } catch (e) { showError(e); marks = await api.marks() }
+        try { store.setMarks(await api.putMarks(back)) } catch (e) { showError(e); await store.loadMarks() }
       })
     } catch (e) {
       showError(e)
-      marks = await api.marks()
+      await store.loadMarks()
     }
   }
   /** A Tick lands on the Work's own id, for the items no copy has ticked yet; an untick on a
@@ -319,11 +321,11 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     try {
       if (on) {
         const add = tickAdds(w, keys, marks)
-        if (add.length) marks = await api.setTicks(w.id, add, true)
-      } else for (const id of untickIds(w, keys, marks)) marks = await api.setTicks(id, keys, false)
+        if (add.length) store.setMarks(await api.setTicks(w.id, add, true))
+      } else for (const id of untickIds(w, keys, marks)) store.setMarks(await api.setTicks(id, keys, false))
     } catch (e) {
       showError(e)
-      marks = await api.marks()
+      await store.loadMarks()
     }
   }
   const setMerge = (id: string, into: string) => { if (into) ui.merge[id] = into; else delete ui.merge[id] }
@@ -337,7 +339,7 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
     // While folders are read, a read or a rename of this Section would be refused: nothing changes yet.
     if ((w.read || w.rename) && reading) throw new Error(S.waitForRead)
     if (w.read) await api.setSection(s.id, to.name, to.kind, true)
-    else if (w.rename) catalog = await api.renameSection(s.id, to.name)
+    else if (w.rename) await store.rename(s.id, to.name)
     if (w.ui) { setMerge(s.id, to.merge); await saveUi() }
     if (w.read && !(await rescan(s, [], true))) {
       const why = error
@@ -690,10 +692,10 @@ import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, marked
 <AskBox />
 <Menu />
 {#if movingAside}
-  <MoveAside section={movingAside.place} scope={movingAside.scope} {catalog} {thumbs} onmoved={async () => { marks = await api.marks(); if (movingAside) await rescan(movingAside.place.home, movingAside.place.under) }} onreveal={reveal} onclose={() => (movingAside = null)} />
+  <MoveAside section={movingAside.place} scope={movingAside.scope} {catalog} {thumbs} onmoved={async () => { await store.loadMarks(); if (movingAside) await rescan(movingAside.place.home, movingAside.place.under) }} onreveal={reveal} onclose={() => (movingAside = null)} />
 {/if}
 {#if settingsTab}
-  <Settings bind:tab={settingsTab} {catalog} bind:marks onchanged={changed} onforget={forget} onrethumb={rethumb} onsection={s => sectionSettings(s)} onclose={() => { settingsTab = null; api.info().then(i => (info = i)) }} />
+  <Settings bind:tab={settingsTab} {catalog} bind:marks={() => marks, m => store.setMarks(m)} onchanged={changed} onforget={forget} onrethumb={rethumb} onsection={s => sectionSettings(s)} onclose={() => { settingsTab = null; api.info().then(i => (info = i)) }} />
 {/if}
 
 {#if sectionOpen}

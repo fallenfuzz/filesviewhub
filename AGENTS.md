@@ -71,10 +71,11 @@ Linux ships as an AppImage.
   page counts; `covers.rs` covers stored inside books and Office files; `pdf.rs` the PDFium child
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
-  `programs.rs` the program each type opens in; `logs.rs` Settings, Log, the log plugin's setup and
-  the logger that holds what is logged before the log starts; `keeper.rs` the
+  `programs.rs` the program each type opens in; `logs.rs` the logs Settings, Log reads, the log plugin's
+  setup and the logger that holds what is logged before the log starts; `keeper.rs` the
   catalog, the settings and every change to the catalog; `lib.rs` commands.
-- `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the view levels of each kind and the views built in `lib/views.ts`; the
+- `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the
+  catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); the view levels of each kind and the views built in `lib/views.ts`; the
   cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
   views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
   folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts` (checked against
@@ -84,7 +85,7 @@ Linux ships as an AppImage.
   `lib/ReviewWindow.svelte` (`decisions/2026/10/27/review-has-its-own-window.md`); Choose a cover…
   is `lib/CoverPicker.svelte`; Settings, Help renders `README.md` through `vite.config.ts`;
   Settings, Licences is `lib/Licences.svelte`.
-- `README.md` is for people and shows in Help; its pictures are in `README-files/`.
+- `README.md` is for people and shows in Help (pictures in `README-files/`).
 - `scripts/fetch-tools.mjs`: the bundled tools, pinned by SHA-256. `scripts/notices.mjs`: the
   licences and notices of every part, made into `tools/notices.json` and
   `tools/THIRD-PARTY-NOTICES.txt` by each package; texts no part ships itself are in
@@ -189,8 +190,8 @@ menus, a command bar. Where it departs from the earlier catalog page on purpose:
   and location removed) by `tests/make_insta360_fixtures.py`.
 - Thumbnail checks: `cargo test --lib fixtures -- --ignored --nocapture` (after `cargo build`)
   makes one from each file in `.scratch/fixtures`, which `tests/make_fixtures.py` makes.
-- The catalog and the Marks in `App.svelte` are `$state.raw`: a change to either is a new object
-  (`catalog = {...}`, `marks = await api...`), never an edit in place, which would not redraw. Code
+- A window changes the catalog, Marks and thumbnails only through `store`
+  (`src/lib/store.svelte.ts`); its `$state.raw` copies are replaced, never edited in place. Code
   that runs once per Work must stay linear, each stall under 1 s: `scripts/big-folders.sh`
   makes the large folders and `scripts/stalls.mjs` measures the stalls.
 - A command that calls the Keeper's `with_catalog` or a change is `#[tauri::command(async)]`: it

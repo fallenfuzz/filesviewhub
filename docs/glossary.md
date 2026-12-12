@@ -183,3 +183,10 @@ The part of the app's core (`src-tauri/src/keeper.rs`) that holds the catalog an
 makes every change to the catalog: a read, forget, rename, split out, put back, a Drive marked not
 connected. Reads asked for at once wait their turn, first come first served.
 _Avoid_: store, manager, scanner
+
+**Catalog store**:
+The page's copy of the catalog, the Marks and the thumbnails, one in each window (`src/lib/store.ts`),
+and the only code there that asks the core for the catalog. It takes a full read, one Section
+changed, a Drive gone away and Marks changed, asks again only for the Sections whose stamp changed,
+and finds an open Work again by its Work id.
+_Avoid_: cache, model, state

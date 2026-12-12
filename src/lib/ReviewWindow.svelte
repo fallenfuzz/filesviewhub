@@ -5,7 +5,8 @@
   import { onMount } from 'svelte'
   import { getCurrentWindow, Window } from '@tauri-apps/api/window'
   import { api } from './api'
-import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb, Thumbs, Work } from './model'
+  import { held, store } from './store.svelte'
+  import type { Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Work } from './model'
   import { asideIn, photoKey, placeOf, waitsAgain, inReview, type Notes } from './review'
   import Review from './Review.svelte'
   import MoveAside from './MoveAside.svelte'
@@ -16,10 +17,11 @@ import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb,
   import { S } from './strings'
 
   const win = getCurrentWindow()
-  let catalog = $state.raw<Catalog>({ v: 1, sections: [] })
-  let marks = $state.raw<Marks>({ v: 2, marks: {}, ticks: {} })
+  // The catalog, the Marks and the thumbnails are this window's catalog store's (`store.ts`).
+  const catalog = $derived(held.catalog)
+  const marks = $derived(held.marks)
+  const thumbs = $derived(held.thumbs)
   let notes = $state<Notes>({})
-  let thumbs = $state<Record<string, Thumb>>({})
   let request = $state<ReviewRequest | null>(null)
   // Review takes its steps once: a new request, or a move it started, opens it again.
   let run = $state(0)
@@ -45,13 +47,13 @@ import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb,
   })
   const start = $derived(request?.start ? works.flatMap(w => w.items).find(i => i.path === request!.start) : undefined)
 
-  const setThumbs = (t: Thumbs) => { thumbs = Object.fromEntries(t.done.map(x => [x.id, x])) }
   async function sort() { notes = (await api.photoSort()).notes }
-  /** Reads the catalog, choices, thumbnails and notes, as the main window may have read folders again. */
+  /** Takes the catalog, choices, thumbnails and notes, as the main window may have read folders
+   * again: only the Sections changed since are sent. */
   async function fresh() {
-    catalog = await api.catalog()
-    marks = await api.marks()
-    setThumbs(await api.thumbs())
+    await store.load()
+    await store.loadMarks()
+    await store.loadThumbs()
     await sort()
   }
   async function load() {
@@ -60,7 +62,7 @@ import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb,
     run++
   }
   onMount(() => {
-    const unThumbs = api.onThumbs(t => { for (const x of t.done) thumbs[x.id] = x })
+    const unThumbs = api.onThumbs(t => store.gotThumbs(t))
     const unRequest = api.onReviewRequest(async () => { await fresh(); await load() })
     // Notes follow photos still being measured.
     const unShots = api.onShots(left => { if (!left) sort() })
@@ -71,7 +73,7 @@ import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb,
     let stale = false
     const unCatalog = api.onCatalogNews(() => { stale = true })
     const back = async () => {
-      if (!stale) { marks = await api.marks(); return }
+      if (!stale) { await store.loadMarks(); return }
       stale = false
       await fresh()
       run++
@@ -97,7 +99,7 @@ import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb,
 
   /** Marks as Review keeps them, said to the main window so its counts follow. */
   function setMarks(m: Marks) {
-    marks = m
+    store.setMarks(m)
     api.tellReview({ what: 'marks' })
   }
   async function toggleFull() {
@@ -134,13 +136,13 @@ import type { Catalog, Item, Marks, MoveScope, PhotoPlace, ReviewRequest, Thumb,
   async function moved() {
     const m = moving
     if (!m) return
-    marks = await api.marks()
+    await store.loadMarks()
     // While the main window reads folders a second read is refused: Review then shows what it
     // has, and the main window's read brings the rest.
     let read = true
     hideError()
-    try { catalog = await api.scan(m.place.home.id, m.place.under) } catch (e) { read = false; showError(e) }
-    setThumbs(await api.thumbs())
+    try { await store.read(m.place.home.id, m.place.under) } catch (e) { read = false; showError(e) }
+    await store.loadThumbs()
     await sort()
     await api.tellReview({ what: read ? 'moved' : 'marks' })
     if (m.resume && request) { request = { ...request, start: undefined }; run++ }
