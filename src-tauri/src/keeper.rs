@@ -7,7 +7,7 @@
 use crate::drives::{self, Drive};
 use crate::scan::{self, Catalog};
 use crate::store::{self, CheckedFolder, Kind, Settings};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -38,6 +38,10 @@ pub struct Keeper {
     /// Raised, under the catalog's lock, each time its Works change: a part the page asks for
     /// names the catalog it began with.
     stamp: AtomicU64,
+    /// Each Section's stamp: the catalog's stamp when a read last changed its Works or unlisted
+    /// files; none (0) for a Section no read has changed since the app started. Taken only while
+    /// the catalog's lock is held, and never held while taking another lock.
+    sections: Mutex<HashMap<String, u64>>,
     /// How many reads have changed the catalog: a drive check whose listing is older than a read
     /// is dropped, since the read saw the drives later.
     reads: AtomicU64,
@@ -120,6 +124,7 @@ impl Keeper {
             catalog: Mutex::new(catalog),
             settings: Mutex::new(settings),
             stamp: AtomicU64::new(0),
+            sections: Mutex::new(HashMap::new()),
             reads: AtomicU64::new(0),
             waiting: AtomicUsize::new(0),
             queue: Mutex::new(Queue::default()),
@@ -143,6 +148,23 @@ impl Keeper {
     pub fn with_catalog<R>(&self, f: impl FnOnce(&Catalog, u64) -> R) -> R {
         let c = self.lock_catalog();
         f(&c, self.stamp.load(Ordering::SeqCst))
+    }
+
+    /// Lends the catalog and each Section's stamp by id; a Section not listed is at 0.
+    #[track_caller]
+    pub fn with_section_stamps<R>(&self, f: impl FnOnce(&Catalog, &HashMap<String, u64>) -> R) -> R {
+        let c = self.lock_catalog();
+        let st = self.sections.lock().unwrap();
+        f(&c, &st)
+    }
+
+    /// Lends the catalog while Section `id` is still at `stamp`; None when it changed or is gone.
+    /// A part the page asks for names the stamp its Section had in the heads it began with.
+    #[track_caller]
+    pub fn with_section_at<R>(&self, id: &str, stamp: u64, f: impl FnOnce(&Catalog) -> R) -> Option<R> {
+        let c = self.lock_catalog();
+        let now = self.sections.lock().unwrap().get(id).copied().unwrap_or(0);
+        (c.sections.iter().any(|s| s.id == id) && now == stamp).then(|| f(&c))
     }
 
     #[track_caller]
@@ -285,12 +307,21 @@ impl Keeper {
         // a read runs or waits every other change is refused, so nothing else writes the file. A
         // read that cannot save changes nothing.
         store::save(&self.file("catalog.json"), &cat)?;
+        // Compared with the catalog this read began with, outside the lock: while a read runs no
+        // other change reaches the Works, so that is the catalog it replaces.
+        let changed: Vec<bool> = cat.sections.iter()
+            .map(|s| !old.sections.iter().any(|o| o.id == s.id && o.works == s.works && o.unlisted == s.unlisted))
+            .collect();
         {
             let mut c = self.lock_catalog();
             *c = cat.clone();
             // Raised with the catalog, so a drive check listed before this read is dropped.
             self.reads.fetch_add(1, Ordering::SeqCst);
-            self.stamp.fetch_add(1, Ordering::SeqCst);
+            let now = self.stamp.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut st = self.sections.lock().unwrap();
+            *st = cat.sections.iter().zip(&changed)
+                .map(|(s, &ch)| (s.id.clone(), if ch { now } else { st.get(&s.id).copied().unwrap_or(0) }))
+                .collect();
         }
         // A folder with a Folder kind renamed or moved on disk loses it, and the page says so once.
         let ds = (self.drives)();
@@ -846,6 +877,40 @@ mod tests {
         assert_eq!(told.changed.lock().unwrap().len(), 3);
         assert_eq!(k.with_catalog(|_, s| s), stamp, "the Works did not change");
         assert!(k.mark_away(&none, now).unwrap().is_empty(), "marked once");
+    }
+
+    /// A read gives a new stamp only to the Sections whose Works or unlisted files changed, so the
+    /// page asks again for those alone; a part asked of a Section at an older stamp is refused.
+    #[test]
+    fn a_read_restamps_only_the_sections_that_changed() {
+        let p = Place::new("restamp");
+        let d = p.drive(1);
+        p.file(1, "Books/Dune/Dune.pdf");
+        p.file(1, "Comics/Watchmen/Watchmen.pdf");
+        let root = PathBuf::from(&d.path);
+        let (k, _) = keeper(&p, vec![folder(1, "Books", &root), folder(1, "Comics", &root)], Arc::new(Mutex::new(vec![d])));
+        let stamps = |k: &Keeper| k.with_section_stamps(|c, st| c.sections.iter().map(|s| st.get(&s.id).copied().unwrap_or(0)).collect::<Vec<_>>());
+        k.read(None, None).unwrap();
+        let first = stamps(&k);
+        assert!(first.iter().all(|&s| s > 0), "{first:?}");
+        k.read(None, None).unwrap();
+        assert_eq!(stamps(&k), first, "nothing changed on disk");
+        p.file(1, "Comics/Saga/Saga.pdf");
+        k.read(None, None).unwrap();
+        let second = stamps(&k);
+        assert_eq!(second[0], first[0], "Books did not change");
+        assert!(second[1] > first[1]);
+        p.file(1, "Books/Emma/Emma.pdf");
+        k.read(Some("00000001:Books".into()), None).unwrap();
+        let third = stamps(&k);
+        assert!(third[0] > second[0]);
+        assert_eq!(third[1], second[1], "Comics was not read");
+        assert_eq!(k.with_section_at("00000001:Books", third[0], |c| c.sections.len()), Some(2));
+        assert_eq!(k.with_section_at("00000001:Books", second[0], |_| ()), None, "an older stamp");
+        assert_eq!(k.with_section_at("00000001:None", 0, |_| ()), None, "no such Section");
+        // A Section stays at its stamp through a rename, which changes only its head.
+        k.rename("00000001:Comics", Some("Shelf".into())).unwrap();
+        assert_eq!(stamps(&k), third);
     }
 
     /// Forget drops the Section and the Split-out Sections made from it, from both files.

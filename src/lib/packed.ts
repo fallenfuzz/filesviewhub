@@ -10,10 +10,11 @@ import { keyIn, type Item, type Reason, type Role, type Section, type Unlisted, 
 export interface CItem { r: string; n?: string; p?: string; e?: string; s: number; m: number; c?: boolean; k?: string; K?: boolean; t?: string; g?: string; o?: Role; l?: string; at?: number }
 export interface CWork { d?: string; p?: string; id?: string; t?: string; f?: string[]; F?: boolean; i: CItem[]; md?: string[]; s?: number; a?: number; c?: number; y?: number; tk?: [number, number]; ev?: boolean; do?: boolean }
 export interface CUnlisted { r: string; n?: string; p?: string; f?: string[]; o?: Reason; s: number; m: number; c?: boolean; w?: string }
-/** A Section without its Works and unlisted files, and how many of each it has (`w`, `u`). */
-export type Head = Omit<Section, 'works' | 'unlisted'> & { w: number; u: number }
-/** What the core sends first: every Section's head, and the stamp each part asked for names. */
-export interface Heads { v: number; stamp: number; sections: Head[] }
+/** A Section without its Works and unlisted files, how many of each it has (`w`, `u`), and its
+ * stamp, which each part asked for names: a new one when a read changed its Works or unlisted files. */
+export type Head = Omit<Section, 'works' | 'unlisted'> & { w: number; u: number; stamp?: number }
+/** What the core sends first: every Section's head. */
+export interface Heads { v: number; sections: Head[] }
 
 const sepOf = (sp: string) => (sp.startsWith('/') ? '/' : '\\')
 const joinPath = (a: string, b: string, sep: string) => {
@@ -87,6 +88,6 @@ export function unpackUnlisted(h: Head, part: CUnlisted[], out: Unlisted[]) {
 
 /** A Section from its head, its Works and its unlisted files. */
 export function sectionOf(h: Head, works: Work[], unlisted: Unlisted[]): Section {
-  const { w: _, u: __, ...rest } = h
+  const { w: _, u: __, stamp: ___, ...rest } = h
   return { ...rest, works, unlisted }
 }

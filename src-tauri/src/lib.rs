@@ -241,7 +241,7 @@ fn set_folders(state: State<AppState>, checked: Vec<String>, unchecked: Vec<Stri
     Ok(s.clone())
 }
 
-/// What a part asked of a catalog changed since says: the page starts again from the heads.
+/// What a part asked of a Section changed since says: the page starts again from the heads.
 const CHANGED: &str = "The catalog changed while it was sent.";
 
 /// The catalog's Sections without their Works and unlisted files, with how many of each it has;
@@ -253,29 +253,25 @@ fn catalog(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
 }
 
 fn heads_of(state: &AppState) -> Result<tauri::ipc::Response, String> {
-    let heads = state.keeper.with_catalog(|c, stamp| serde_json::to_string(&packed::heads(c, stamp))).map_err(err)?;
+    let heads = state.keeper.with_section_stamps(|c, st| serde_json::to_string(&packed::heads(c, st))).map_err(err)?;
     Ok(tauri::ipc::Response::new(heads))
 }
 
 /// The Works of Section `id` from `from`, `packed::PART` of them at most, packed; an error when
-/// the catalog is no longer the one numbered `stamp`.
+/// the Section is no longer at `stamp`.
 #[tauri::command(async)]
 fn catalog_part(state: State<AppState>, stamp: u64, id: String, from: usize) -> Result<tauri::ipc::Response, String> {
-    let part = state.keeper.with_catalog(|c, now| match packed::part(c, &id, from).filter(|_| now == stamp) {
-        Some(part) => serde_json::to_string(&part).map_err(err),
-        None => Err(CHANGED.into()),
-    })?;
+    let part = state.keeper.with_section_at(&id, stamp, |c| packed::part(c, &id, from).map(|p| serde_json::to_string(&p).map_err(err)))
+        .flatten().unwrap_or_else(|| Err(CHANGED.into()))?;
     Ok(tauri::ipc::Response::new(part))
 }
 
 /// The unlisted files of Section `id` from `from`, `packed::UNLISTED_PART` of them at most,
-/// packed; an error when the catalog is no longer the one numbered `stamp`.
+/// packed; an error when the Section is no longer at `stamp`.
 #[tauri::command(async)]
 fn catalog_unlisted(state: State<AppState>, stamp: u64, id: String, from: usize) -> Result<tauri::ipc::Response, String> {
-    let part = state.keeper.with_catalog(|c, now| match packed::unlisted_part(c, &id, from).filter(|_| now == stamp) {
-        Some(part) => serde_json::to_string(&part).map_err(err),
-        None => Err(CHANGED.into()),
-    })?;
+    let part = state.keeper.with_section_at(&id, stamp, |c| packed::unlisted_part(c, &id, from).map(|p| serde_json::to_string(&p).map_err(err)))
+        .flatten().unwrap_or_else(|| Err(CHANGED.into()))?;
     Ok(tauri::ipc::Response::new(part))
 }
 
@@ -2071,7 +2067,7 @@ mod tests {
             .map(|c| &c[..c.find("\n}\n").unwrap_or(c.len())]).collect();
         assert!(commands.len() > 50, "found only {} commands in lib.rs; did they move?", commands.len());
         // The Keeper's calls that can wait, and the functions here that make them.
-        let mut waits = ["with_catalog(", "read(", "mark_away(", "forget(", "rename(", "split(", "put_back(", "replan("].map(|w| format!("keeper.{w}")).to_vec();
+        let mut waits = ["with_catalog(", "with_section_stamps(", "with_section_at(", "read(", "mark_away(", "forget(", "rename(", "split(", "put_back(", "replan("].map(|w| format!("keeper.{w}")).to_vec();
         waits.extend(["heads_of(", "checked_file(", "checked_paths(", "online_folders(", "inside_away(", "set_aside_of(", "check_move_to(", "backup_start(", "replan_thumbs("].map(String::from));
         let sync: Vec<&str> = commands.iter()
             .filter(|c| !c.starts_with("(async)") && !c.contains("async fn ") && waits.iter().any(|w| c.contains(w.as_str())))

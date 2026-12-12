@@ -14,6 +14,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 /// The version of the catalog file written: 1 held every field of every Work, 2 every field of
 /// every unlisted file.
@@ -146,6 +147,10 @@ pub struct Head<'a, W, U> {
     w: W,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     u: Option<U>,
+    /// In what the page is sent first only: the Section's stamp (`Keeper::with_section_stamps`),
+    /// which each part asked for must name. Never in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<u64>,
 }
 
 /// Section `s` with `w` for its Works and `u` for its unlisted files; with no `u` they are written
@@ -169,20 +174,25 @@ fn head<W, U>(s: &Section, w: W, u: Option<U>) -> Head<'_, W, U> {
         links: Cow::Borrowed(&s.links),
         w,
         u,
+        stamp: None,
     }
 }
 
 /// What the page is sent first: every Section with how many Works and unlisted files it has, and
-/// the number of the catalog they belong to, which each part asked for must name.
+/// its stamp, which each part asked for must name. The page asks again only for the Sections whose
+/// stamp is not the one it holds.
 #[derive(Serialize)]
 pub struct Heads<'a> {
     v: u32,
-    stamp: u64,
     sections: Vec<Head<'a, usize, usize>>,
 }
 
-pub fn heads(cat: &Catalog, stamp: u64) -> Heads<'_> {
-    Heads { v: VERSION, stamp, sections: cat.sections.iter().map(|s| head(s, s.works.len(), Some(s.unlisted.len()))).collect() }
+/// The heads of `cat`, with each Section's stamp from `stamps` (0 when not listed).
+pub fn heads<'a>(cat: &'a Catalog, stamps: &HashMap<String, u64>) -> Heads<'a> {
+    let sections = cat.sections.iter()
+        .map(|s| Head { stamp: Some(stamps.get(&s.id).copied().unwrap_or(0)), ..head(s, s.works.len(), Some(s.unlisted.len())) })
+        .collect();
+    Heads { v: VERSION, sections }
 }
 
 /// The part of Section `id`'s unlisted files from `from`, packed; None when there is no such Section.

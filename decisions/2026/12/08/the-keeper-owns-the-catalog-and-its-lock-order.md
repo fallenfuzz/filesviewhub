@@ -1,5 +1,9 @@
 # The Keeper owns the catalog, the settings and their lock order
 
+Its part on the stamp is superseded on 2026-12-12 by
+`decisions/2026/12/12/each-section-has-its-own-stamp.md`: a read raises the stamp of only the
+Sections it changed, and a part names its Section's stamp.
+
 ## Context
 
 About seven commands in `src-tauri/src/lib.rs` repeated the same steps by hand: take the

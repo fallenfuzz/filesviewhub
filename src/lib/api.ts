@@ -119,13 +119,13 @@ async function whole(heads: Heads): Promise<Catalog> {
       for (const h of heads.sections) {
         const works: Work[] = []
         while (works.length < h.w) {
-          const part = await invoke<CWork[]>('catalog_part', { stamp: heads.stamp, id: h.id, from: works.length })
+          const part = await invoke<CWork[]>('catalog_part', { stamp: h.stamp ?? 0, id: h.id, from: works.length })
           if (!part.length) throw CHANGED
           unpack(h, part, works)
         }
         const unlisted: Unlisted[] = []
         while (unlisted.length < h.u) {
-          const part = await invoke<CUnlisted[]>('catalog_unlisted', { stamp: heads.stamp, id: h.id, from: unlisted.length })
+          const part = await invoke<CUnlisted[]>('catalog_unlisted', { stamp: h.stamp ?? 0, id: h.id, from: unlisted.length })
           if (!part.length) throw CHANGED
           unpackUnlisted(h, part, unlisted)
         }
