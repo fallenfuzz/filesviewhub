@@ -195,15 +195,17 @@
   // offered while this copy has no folder and no mark; the app restarts once it is copied.
   const fresh = $derived(!hasFolders && ![marks.marks, marks.ticks, marks.review ?? {}, marks.opened ?? {}].some(m => Object.keys(m).length))
   let bringing = $state(false)
+  let copying = $state(false)
   async function bring() {
     // The whole first screen waits while the copy runs: folders saved meanwhile would stop it being used.
     bringing = true
     try {
       const from = await api.bringPick()
       if (!from || !(await ask(S.bringSure(from.path, size(from.bytes), from.programs), S.bringGo))) { bringing = false; return }
+      copying = true
       await api.bringData(from.path)
     } catch (e) {
-      bringing = false
+      bringing = copying = false
       showError(e)
     }
   }
@@ -459,7 +461,7 @@
     <div class="welcome" inert={bringing} class:busy={bringing}>
       <h1>{S.welcome}</h1>
       <p class="muted">{S.welcomeWhat}</p>
-      {#if fresh}<p class="bring">{S.bringAsk} <button class="link" disabled={bringing} onclick={bring}>{bringing ? S.bringing : S.bringFrom}</button></p>{/if}
+      {#if fresh}<p class="bring">{S.bringAsk} <button class="link" disabled={bringing} onclick={bring}>{copying ? S.bringing : S.bringFrom}</button></p>{/if}
       <FolderTree bind:picks />
       <div class="go"><button class="btn primary" disabled={![...picks.values()].includes('on')} onclick={firstSave}>{S.saveAndRead}</button></div>
     </div>
