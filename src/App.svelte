@@ -4,7 +4,7 @@
   import { held, store } from './lib/store.svelte'
   import { findWork } from './lib/store'
   import { shownSections } from './lib/cards'
-  import { ago, firstFile, hasDialog, keyIn, place, relIn, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
+  import { ago, firstFile, hasDialog, keyIn, place, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
   import { KINDS, S } from './lib/strings'
   import TitleBar from './lib/TitleBar.svelte'
   import FolderTree from './lib/FolderTree.svelte'
@@ -15,14 +15,14 @@
   import MoveAside from './lib/MoveAside.svelte'
   import { inReview, photoKey, placeOf, waitsAgain, type Notes } from './lib/review'
   import { orphansOf } from './lib/orphans'
-  import { adoptFolders, loadUi, saveUi, setViews, ui } from './lib/ui.svelte'
-  import { picksFor } from './lib/views'
+  import { adoptFolders, loadUi, saveUi, ui } from './lib/ui.svelte'
   import { ask } from './lib/ask.svelte'
   import AskBox from './lib/AskBox.svelte'
   import Menu from './lib/Menu.svelte'
   import SectionSettings, { type FolderChange, type SectionChange } from './lib/SectionSettings.svelte'
   import { shownIdOf } from './lib/inside'
-  import { homesOf, kindAt, loadFolders, ownOf, setCaseDefault, setCaseKept } from './lib/folders.svelte'
+  import { homesOf, kindAt, loadFolders, rules, setCaseDefault, setCaseKept } from './lib/folders.svelte'
+  import { Changes, folderId } from './lib/changes'
   import ToastBox from './lib/ToastBox.svelte'
   import { hideError, hideToast, showError, showToast } from './lib/toast.svelte'
 
@@ -41,11 +41,6 @@
   let info = $state<Info | null>(null)
   let query = $state('')
   let reading = $state('')
-  /** The last error's text: a failed read hands it to the change that asked for the read. */
-  let error = ''
-  /** An error shows in full as a toast. */
-  function fail(e: unknown) { error = e instanceof Error ? e.message : String(e); showError(error) }
-  function clearError() { error = ''; hideError() }
   let opened = $state<{ w: Work; s: Section } | null>(null)
   // After a new catalog the open Work is found again by its id, in its Section as shown; when it
   // is gone its dialog closes.
@@ -140,13 +135,14 @@
     store.gotThumbs(t)
   }
 
-  /** Reads every checked folder again, or one Section or folder; false when the read failed. A
-   *  `quiet` read leaves its error in `error` for the change that asked for it, which says it once. */
+  /** Reads every checked folder again, or one Section or folder: the error's text, or '' when it
+   *  worked. A `quiet` read leaves the error to the change that asked for it, which says it once. */
   async function rescan(only: Section | null = null, under: string[] = [], quiet = false) {
-    clearError()
+    hideError()
     reading = S.reading(under.at(-1) ?? only?.name ?? 'folders', 0)
-    let ok = true
-    try { await store.read(only?.id ?? null, under) } catch (e) { if (quiet) error = e instanceof Error ? e.message : String(e); else fail(e); ok = false }
+    let why = ''
+    try { await store.read(only?.id ?? null, under) } catch (e) { why = e instanceof Error ? e.message : String(e); if (!quiet) showError(why) }
+    const ok = !why
     if (ok) api.tellCatalog()
     // A read of one folder leaves the Sections' read times as they were: the status bar names it.
     if (ok) partRead = under.length ? { name: place(under.at(-1)!), at: Date.now() / 1000 } : null
@@ -154,7 +150,7 @@
     await sort()
     reading = ''
     info = await api.info()
-    return ok
+    return why
   }
   async function rethumb(ids: string[]) {
     await api.rebuildThumbs(ids)
@@ -168,13 +164,13 @@
       const gone = await api.removeCover(ids)
       await store.loadThumbs()
       if (Object.keys(gone).length) showToast(S.coverRemoved, () => restoreCover(gone))
-    } catch (e) { fail(e) }
+    } catch (e) { showError(e) }
   }
   async function restoreCover(gone: Record<string, Chosen>) {
     try {
       await api.restoreCover(gone)
       await store.loadThumbs()
-    } catch (e) { fail(e) }
+    } catch (e) { showError(e) }
   }
   /** A cover was chosen in the picker: its thumbnail arrives with the next batch. */
   async function coverChosen() {
@@ -235,7 +231,7 @@
   }
   /** Opens a file; a file of Work `w` puts the Work first on Home's Recently opened. */
   async function openFile(path: string, w?: Work) {
-    clearError()
+    hideError()
     if (awayToast(path)) return
     try {
       // A file only in the cloud downloads as it opens, so the person is asked first.
@@ -245,16 +241,16 @@
         await api.open(path, true)
       }
       if (w) store.setMarks(await api.setOpened(w.id))
-    } catch (e) { fail(e) }
+    } catch (e) { showError(e) }
   }
   async function clearOpened() {
     if (!await ask(S.clearOpenedSure, S.clear, true)) return
-    try { store.setMarks(await api.clearOpened()) } catch (e) { fail(e) }
+    try { store.setMarks(await api.clearOpened()) } catch (e) { showError(e) }
   }
   async function reveal(path: string, open = false) {
-    clearError()
+    hideError()
     if (awayToast(path)) return
-    try { await api.reveal(path, open) } catch (e) { fail(e) }
+    try { await api.reveal(path, open) } catch (e) { showError(e) }
   }
   /** Forgets a photo's Review choice, so it waits for Review again; Undo puts it back. */
   async function reviewAgain(w: Work, i: Item) {
@@ -328,269 +324,54 @@
       await store.loadMarks()
     }
   }
-  const setMerge = (id: string, into: string) => { if (into) ui.merge[id] = into; else delete ui.merge[id] }
-  type Kept = { name: string | null; kind: Kind | null; merge: string }
-  /** What changes: a kind is read again; a name alone is changed in place, as is Show inside,
-   * which only redraws. */
-  type What = { read: boolean; rename: boolean; ui: boolean }
-  /** Puts a Section's name, kind and Show inside to `to`; when the read a kind change needs
-   * fails it puts back `from`, so the settings never claim a kind the cards do not show. */
-  async function putSection(s: Section, to: Kept, from: Kept, w: What) {
-    // While folders are read, a read or a rename of this Section would be refused: nothing changes yet.
-    if ((w.read || w.rename) && reading) throw new Error(S.waitForRead)
-    if (w.read) await api.setSection(s.id, to.name, to.kind, true)
-    else if (w.rename) await store.rename(s.id, to.name)
-    if (w.ui) { setMerge(s.id, to.merge); await saveUi() }
-    if (w.read && !(await rescan(s, [], true))) {
-      const why = error
-      await api.setSection(s.id, from.name, from.kind, true)
-      if (w.ui) { setMerge(s.id, from.merge); await saveUi() }
-      throw new Error(S.notApplied(why))
-    }
-  }
-  const folderId = (f: { serial: number; rel: string }) => `${f.serial.toString(16).toUpperCase().padStart(8, '0')}:${f.rel}`
-  /** Applies Section settings; only a kind change reads the Section again. The toast's Undo puts
-   * back the name, kind and Show inside it had. */
+  /** The Section changes (`lib/changes.ts`): each returns its Undo, or its error, which shows as a toast. */
+  const changes = new Changes({
+    api, catalog: () => held.catalog, rules, loadFolders, ui, saveUi,
+    rename: (id, name) => store.rename(id, name),
+    read: (s, under) => rescan(s, under, true),
+    busy: () => !!reading,
+  })
+  /** Applies Section settings; the toast's Undo puts back the name, kind and Show inside it had. */
   async function applySection(s: Section, c: SectionChange) {
-    clearError()
-    try {
-      const cf = (await api.settings()).folders.find(f => folderId(f) === s.id)
-      // Without it, Undo could not put back the name and kind kept now.
-      if (!cf) throw new Error(S.notApplied(S.sectionGoneNow))
-      const old: Kept = { name: cf.name, kind: cf.kind, merge: ui.merge[s.id] ?? '' }
-      // An emptied name gives the Section its folder's name again.
-      const want: Kept = { name: c.renamed ? c.name || null : old.name, kind: c.kind, merge: c.merge }
-      const w: What = { read: c.rekind, rename: c.renamed && !c.rekind, ui: c.remerge }
-      const kinds = c.folders, before = Object.fromEntries(Object.keys(kinds).map(r => [r, ownOf(s, r).kind]))
-      const refold = Object.keys(kinds).length > 0
-      await putSection(s, want, old, w)
-      // Folder kinds that cannot be used take back the rest, so nothing is left half done without Undo.
-      if (refold) try { await putKinds(s, kinds, before) } catch (e) { await putSection(s, old, want, w).catch(() => {}); throw e }
-      const now = catalog.sections.find(x => x.id === s.id)
-      // A Section whose drive is not connected keeps what was read last time until it is read.
-      const text = !now?.online && c.rekind ? S.sectionSavedAway(now?.name ?? s.name)
-        : S.sectionSaved(now?.name ?? s.name, c.rekind ? KINDS[now?.kind ?? s.kind].name : null)
-      showToast(text, async () => { if (refold) await putKinds(s, before, kinds); await putSection(s, old, want, w) })
-    } catch (e) { fail(e) }
-  }
-  /** Gives a Section's top-level folders the kinds `to` (null: Same as the Section), their
-   * views kept, and reads it again; when that read fails it puts back `from` (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
-  async function putKinds(s: Section, to: Record<string, Kind | null>, from: Record<string, Kind | null>) {
-    if (reading) throw new Error(S.waitForRead)
-    const done: string[] = []
-    const back = async () => { for (const rel of done) loadFolders(await api.setFolder(keyIn(s.id, rel), from[rel] ?? null, ownOf(s, rel).views)) }
-    try {
-      for (const [rel, k] of Object.entries(to)) { loadFolders(await api.setFolder(keyIn(s.id, rel), k, ownOf(s, rel).views)); done.push(rel) }
-    } catch (e) { await back(); throw e }
-    if (!(await rescan(s, [], true))) {
-      const why = error
-      await back()
-      throw new Error(S.notApplied(why))
-    }
+    hideError()
+    const r = await changes.applySection(s, c)
+    if ('error' in r) return showError(r.error)
+    const now = catalog.sections.find(x => x.id === s.id)
+    // A Section whose drive is not connected keeps what was read last time until it is read.
+    const text = !now?.online && c.rekind ? S.sectionSavedAway(now?.name ?? s.name)
+      : S.sectionSaved(now?.name ?? s.name, c.rekind ? KINDS[now?.kind ?? s.kind].name : null)
+    showToast(text, r.undo)
   }
   /** The Section shown that a Section shows inside, or its own id (`decisions/2026/10/05/checked-folders-on-any-drive.md`). */
   const shownOf = (s: Section) => shownIdOf(catalog.sections, ui.merge, s.id)
   /** The same folder in the other Sections of a merged one, for the dry run. */
   const alsoOf = (o: { s: Section; f: string[]; rel: string }) => homesOf(catalog, shownOf(o.s), o.f).filter(p => p.home.id !== o.s.id || p.rel !== o.rel).map(p => ({ id: p.home.id, rel: p.rel }))
-  type Own = { kind: Kind | null; views: Record<string, string> }
-  type Place = { home: Section; rel: string }
-  /** Puts a folder's own kind and views to `to`, on each drive of a merged Section (`at`); a kind
-   * change reads again the top folder holding it, which is all a Folder kind can change
-   * (scan.rs `holds_kind`; the core reads the whole Section when the folder above takes its
-   * files). When a read fails it puts back `from`, so the settings never claim a kind the cards
-   * do not show. */
-  async function putFolder(at: Place[], f: string[], to: (p: Place) => Own, from: (p: Place) => Own, read: boolean) {
-    if (read && reading) throw new Error(S.waitForRead)
-    for (const p of at) loadFolders(await api.setFolder(keyIn(p.home.id, p.rel), to(p).kind, to(p).views))
-    // Each Section once: two folders under one title are read by one whole read.
-    const homes = [...new Map(at.map(p => [p.home.id, p])).values()]
-    for (const p of read ? homes : []) if (!(await rescan(p.home, f.slice(0, 1), true))) {
-      const why = error
-      for (const q of at) loadFolders(await api.setFolder(keyIn(q.home.id, q.rel), from(q).kind, from(q).views))
-      for (const q of homes.filter(q => q !== p)) await rescan(q.home, f.slice(0, 1), true)
-      throw new Error(S.notApplied(why))
-    }
-  }
-  /** Applies Folder settings, a kind change, which reads again; the folder keeps its views. The
-   * toast's Undo puts back the kind it had (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
+  /** Applies Folder settings, a kind change; the toast's Undo puts back the kind it had (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
   async function applyFolder(s: Section, f: string[], rel: string, c: FolderChange) {
-    clearError()
-    try {
-      const at = homesOf(catalog, shownOf(s), f)
-      if (!at.some(p => p.home.id === s.id)) at.unshift({ home: s, rel })
-      const olds = new Map(at.map(p => [p, ownOf(p.home, p.rel)]))
-      // Views come from the View menu: each write keeps the ones the folder has then, so Undo puts back only the kind.
-      const old = (p: Place): Own => ({ kind: olds.get(p)!.kind, views: ownOf(p.home, p.rel).views })
-      const want = (p: Place): Own => ({ kind: c.kind, views: ownOf(p.home, p.rel).views })
-      await putFolder(at, f, want, old, c.rekind)
-      const now = catalog.sections.find(x => x.id === s.id) ?? s
-      const name = place(f.at(-1) ?? '')
-      const text = !now.online && c.rekind ? S.sectionSavedAway(name) : S.sectionSaved(name, c.rekind ? KINDS[kindAt(now, rel)].name : null)
-      showToast(text, () => putFolder(at, f, old, want, c.rekind))
-    } catch (e) { fail(e) }
-  }
-  /** A folder as a Split-out Section (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`): the Section it is in, its path there, its kind, its
-   * views, its name, the Section it shows inside and those shown inside it, and its own setting as a
-   * folder, which a failed read or Undo puts back. */
-  type Split = { home: Section; rel: string; kind: Kind; views: Record<string, string>; name: string | null; merge: string; inside: string[]; own: Own
-    /** Its place among the Sections, kept by Undo so the others keep their order and colours. */
-    at?: number }
-  /** Makes a folder a Section of its own and reads again the Section it is in, which reads the new
-   * one too; when that read fails the folder is put back as it was. Returns the new Section's id. */
-  async function split(x: Split): Promise<string> {
-    if (reading) throw new Error(S.waitForRead)
-    const key = keyIn(x.home.id, x.rel)
-    const id = await api.splitFolder(key, x.kind, x.at ?? null)
-    if (x.name) await api.setSection(id, x.name, x.kind, true)
-    setViews(id, picksFor(x.kind, x.views)); setMerge(id, x.merge)
-    for (const m of x.inside) ui.merge[m] = id
-    await saveUi()
-    loadFolders(await api.settings())
-    if (!(await rescan(x.home, [], true))) {
-      const why = error
-      await api.putBack(id, x.kind, {})
-      loadFolders(await api.setFolder(key, x.own.kind, x.own.views))
-      setViews(id, {}); setMerge(id, ''); await saveUi()
-      await rescan(x.home, [], true)
-      throw new Error(S.notApplied(why))
-    }
-    return id
-  }
-  /** Puts a Split-out Section back into the Section it came from as a folder, with its kind and views
-   * as its Folder kind, or with `own` (Undo's: the setting it had before), and reads that Section
-   * again; when that read fails it is split out again. Returns what Undo needs to split it again. */
-  async function putBack(id: string, own?: Own): Promise<Split> {
-    if (reading) throw new Error(S.waitForRead)
-    const sec = catalog.sections.find(x => x.id === id)
-    const home = catalog.sections.find(x => x.id === sec?.split_from)
-    if (!sec || !home) throw new Error(S.notApplied(S.sectionGoneNow))
-    const fs = (await api.settings()).folders, cf = fs.find(f => folderId(f) === id)
-    const views = { ...(ui.views[id] ?? {}) }
-    const x: Split = { home, rel: relIn(id, home.id), kind: sec.kind, views, name: cf?.name ?? null, merge: ui.merge[id] ?? '',
-      inside: Object.keys(ui.merge).filter(k => ui.merge[k] === id), at: fs.findIndex(f => folderId(f) === id), own: { kind: sec.kind, views: Object.fromEntries(Object.entries(views).filter(([k]) => k !== 'section')) } }
-    await api.putBack(id, x.kind, x.own.views)
-    if (own) await api.setFolder(id, own.kind, own.views)
-    setViews(id, {}); setMerge(id, '')
-    for (const m of x.inside) delete ui.merge[m]
-    await saveUi()
-    loadFolders(await api.settings())
-    if (!(await rescan(home, [], true))) {
-      const why = error
-      await split(x)
-      throw new Error(S.notApplied(why))
-    }
-    return x
+    hideError()
+    const r = await changes.applyFolder(s, f, rel, c)
+    if ('error' in r) return showError(r.error)
+    const now = catalog.sections.find(x => x.id === s.id) ?? s
+    const name = place(f.at(-1) ?? '')
+    const text = !now.online && c.rekind ? S.sectionSavedAway(name) : S.sectionSaved(name, c.rekind ? KINDS[kindAt(now, rel)].name : null)
+    showToast(text, r.undo)
   }
   /** Folder settings' Make it a Section: the folder becomes a Section of its own and opens; the
-   * toast's Undo puts it back as it was (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
+   * toast's Undo puts it back as it was. */
   async function makeSection(s: Section, rel: string, kind: Kind, views: Record<string, string>) {
-    clearError()
-    try {
-      const own = ownOf(s, rel)
-      const id = await split({ home: s, rel, kind, views, name: null, merge: '', inside: [], own })
-      const made = catalog.sections.find(x => x.id === id)
-      lib?.go({ t: 'section', id, folder: [] })
-      showToast(S.madeSection(made?.name ?? rel), async () => { await putBack(id, own) })
-    } catch (e) { fail(e) }
-  }
-  /** Put back into <Section>: the Section it came from shows its folder again, which opens; the
-   * toast's Undo makes it a Section again. */
-  async function putBackSection(sec: Section) {
-    clearError()
-    try {
-      const titles = catalog.sections.find(x => x.id === sec.split_from)?.links?.find(l => l.id === sec.id)?.folder
-      const x = await putBack(sec.id)
-      if (titles) lib?.go({ t: 'section', id: x.home.id, folder: titles })
-      showToast(S.putBackDone(sec.name, x.home.name), async () => { await split(x) })
-    } catch (e) { fail(e) }
-  }
-  const setOffered = async (s: Section, on: boolean) => loadFolders(await api.setOffered(s.id, on))
-  /** The offer's buttons go with it: focus moves to the page, never to nothing. */
-  function pageFocus() {
-    const a = document.activeElement
-    if (!a || a === document.body || a.closest('.offer')) document.getElementById('works')?.focus()
-  }
-  /** The offer of a kind per folder (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`), answered: each folder takes the kind guessed for
-   * it, or becomes a Section of that kind, or the offer is put away. Either way it is not made
-   * again, and the toast's Undo puts back the folders and the offer as they were. The toast comes
-   * first, so a change made always has its Undo. */
-  async function answerOffer(s: Section, list: Suggestion[], how: 'kinds' | 'sections' | 'away') {
-    clearError()
-    try {
-      if (how === 'kinds') {
-        const to = Object.fromEntries(list.map(x => [x.rel, x.kind])), before = Object.fromEntries(list.map(x => [x.rel, ownOf(s, x.rel).kind]))
-        await putKinds(s, to, before)
-        showToast(S.kindsSetEach(list.length, s.name), async () => { await putKinds(s, before, to); await setOffered(s, false); pageFocus() })
-      } else if (how === 'sections') {
-        // A guessed kind is kept while the folders leave: guessed from what is left, it could change.
-        const pin = s.guessed
-        const made = await splitEach(s, list, pin)
-        const text = S.madeEachSection(made.map(m => catalog.sections.find(x => x.id === m.id)?.name ?? m.rel))
-        showToast(pin ? `${text}. ${S.keptKind(s.name, KINDS[s.kind].name)}` : text, async () => { await putBackEach(s, made, pin); await setOffered(s, false); pageFocus() })
-      } else {
-        showToast(S.offerAway, async () => { await setOffered(s, false); pageFocus() })
-      }
-      await setOffered(s, true)
-      pageFocus()
-    } catch (e) { fail(e) }
-  }
-  /** A folder made a Section by Make each a Section: the new Section's id, the folder's path, its kind and its own setting before. */
-  type Made = { id: string; rel: string; kind: Kind; own: Own }
-  /** Makes each folder a Section of the kind guessed, then reads the Section they were in once,
-   * which reads them too; when a split or that read fails, every one is put back as it was. With
-   * `pin`, the Section's guessed kind is kept as its own first. */
-  async function splitEach(s: Section, list: { rel: string; kind: Kind }[], pin: boolean): Promise<Made[]> {
-    if (reading) throw new Error(S.waitForRead)
-    const made: Made[] = []
-    try {
-      if (pin) await api.setSection(s.id, null, s.kind, false)
-      for (const x of list) {
-        const own = ownOf(s, x.rel)
-        const id = await api.splitFolder(keyIn(s.id, x.rel), x.kind)
-        made.push({ id, rel: x.rel, kind: x.kind, own })
-        setViews(id, picksFor(x.kind, {}))
-      }
-      await saveUi()
-    } catch (e) { await unsplit(s, made, pin); throw e }
-    loadFolders(await api.settings())
-    if (!(await rescan(s, [], true))) {
-      const why = error
-      await unsplit(s, made, pin)
-      await rescan(s, [], true)
-      throw new Error(S.notApplied(why))
-    }
-    return made
-  }
-  /** Puts Sections made by `splitEach` back as the folders they were, with their own settings, and
-   * with `pin` lets the app guess the Section's kind again. */
-  async function unsplit(s: Section, made: Made[], pin: boolean) {
-    for (const m of [...made].reverse()) {
-      await api.putBack(m.id, m.kind, {})
-      loadFolders(await api.setFolder(m.id, m.own.kind, m.own.views))
-      setViews(m.id, {}); setMerge(m.id, '')
-      for (const k of Object.keys(ui.merge)) if (ui.merge[k] === m.id) delete ui.merge[k]
-    }
-    if (pin) await api.setSection(s.id, null, null, false)
-    await saveUi()
-  }
-  /** Undo of Make each a Section: the folders go back into `s`, which is read again; when that read fails they are split out again. */
-  async function putBackEach(s: Section, made: Made[], pin: boolean) {
-    if (reading) throw new Error(S.waitForRead)
-    await unsplit(s, made, pin)
-    loadFolders(await api.settings())
-    if (!(await rescan(s, [], true))) {
-      const why = error
-      await splitEach(s, made, pin)
-      throw new Error(S.notApplied(why))
-    }
+    hideError()
+    const r = await changes.makeSection(s, rel, kind, views)
+    if ('error' in r) return showError(r.error)
+    const made = catalog.sections.find(x => x.id === r.id)
+    lib?.go({ t: 'section', id: r.id, folder: [] })
+    showToast(S.madeSection(made?.name ?? rel), r.undo)
   }
   /** Section settings' Suggest kinds for its folders: the offer is made again, at the top of the Section shown. */
   async function suggestAgain(s: Section) {
-    clearError()
-    try {
-      await setOffered(s, false)
-      lib?.go({ t: 'section', id: shownOf(s), folder: [] })
-    } catch (e) { fail(e) }
+    hideError()
+    const r = await changes.suggestAgain(s)
+    if ('error' in r) return showError(r.error)
+    lib?.go({ t: 'section', id: shownOf(s), folder: [] })
   }
   const orphans = $derived.by(() => { const o = orphansOf(catalog, marks); return o.gone.length + o.items.length })
   const gone = $derived(catalog.sections.filter(s => s.gone).length)
@@ -664,7 +445,7 @@
   {:else}
     <Library bind:this={lib} {catalog} {marks} {thumbs} {details} bind:query onopen={openWork} onmark={markWork} onmarkmany={markWorks} onfile={openFile} onclearopened={clearOpened} onreveal={reveal} onkind={sectionSettings}
       {notes} {shotsLeft} onreview={review} onmove={(p, scope) => (movingAside = { place: p, scope })}
-      onfolder={folderSettings} reading={!!reading} onreread={rescan} onrethumb={rethumb} onchoosecover={t => (coverFor = t)} onremovecover={removeCover} onsettings={t => (settingsTab = t)} onforget={forget} onwork={openById} onputback={putBackSection} onoffer={answerOffer} onagain={reviewAgain} />
+      onfolder={folderSettings} reading={!!reading} onreread={rescan} onrethumb={rethumb} onchoosecover={t => (coverFor = t)} onremovecover={removeCover} onsettings={t => (settingsTab = t)} onforget={forget} onwork={openById} {changes} onagain={reviewAgain} />
   {/if}
   <footer bind:this={bar}>
     <div class="left">

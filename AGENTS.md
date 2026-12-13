@@ -75,7 +75,7 @@ Linux ships as an AppImage.
   setup and the logger that holds what is logged before the log starts; `keeper.rs` the
   catalog, the settings and every change to the catalog; `lib.rs` commands.
 - `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the
-  catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); the view levels of each kind and the views built in `lib/views.ts`; the
+  catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); Section changes and their Undo in `lib/changes.ts`; the view levels of each kind and the views built in `lib/views.ts`; the
   cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
   views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
   folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts` (checked against

@@ -190,3 +190,10 @@ and the only code there that asks the core for the catalog. It takes a full read
 changed, a Drive gone away and Marks changed, asks again only for the Sections whose stamp changed,
 and finds an open Work again by its Work id.
 _Avoid_: cache, model, state
+
+**Section change**:
+A change to a Section's settings that the person can undo (`src/lib/changes.ts`): its name, kind or
+Show inside, a folder's kind or view, a folder made a Split-out Section or put back, the offer of a
+kind per folder answered. It writes every place the setting lives and reads the Section again when
+the cards depend on it; when a write or that read fails, it puts every place back as it was.
+_Avoid_: transaction, action, edit

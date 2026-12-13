@@ -1,14 +1,16 @@
 // The catalog store's `CatalogApi` over Sections held in memory, for tests and samples: no Tauri,
 // no core. Each Section is its head with its Works and unlisted files packed, as
 // `scripts/packed.fixture.json` holds them, so the store makes them whole by the app's own rules.
-import type { Marks, Thumbs } from './model'
+// It holds the settings too, for the Section changes (`changes.ts`), and fails a command when told.
+import { folderId, type ChangesApi } from './changes'
+import { inside, type Kind, type Marks, type Settings, type Thumbs } from './model'
 import type { CUnlisted, CWork, Head, Heads } from './packed'
 import { CHANGED, type CatalogApi } from './store'
 
 /** A Section as the core keeps it: its head, its Works (`w`) and its unlisted files (`u`) packed. */
 export type Packed = Omit<Head, 'w' | 'u' | 'stamp'> & { w: CWork[]; u: CUnlisted[] }
 
-export class MemoryApi implements CatalogApi {
+export class MemoryApi implements CatalogApi, ChangesApi {
   /** The text of every part sent, in bytes as JSON: what the page was sent for Works and unlisted files. */
   sent = 0
   /** The parts sent, as `{id}:{from}` for Works and `{id}:u{from}` for unlisted files. */
@@ -22,11 +24,32 @@ export class MemoryApi implements CatalogApi {
   private sections: { p: Packed; stamp: number }[]
   private stamp = 0
   private away = new Set<string>()
+  /** The settings: a checked folder for each Section whose id is a checked folder's (`{serial}:{path}`). */
+  settingsHeld: Settings = { v: 1, folders: [], cache_dir: null, ui: null, open_with: {}, photo_gap: 4, folder_kinds: {}, offered: [] }
+  /** The commands called, by name, in order. */
+  calls: string[] = []
+  private failAt = new Map<string, number>()
 
   /** `part`: the most Works or unlisted files in one part, small so a Section takes several. */
   constructor(sections: Packed[], private part = 4) {
     this.sections = sections.map(p => ({ p, stamp: 0 }))
+    for (const p of sections) {
+      const m = /^([0-9A-F]{8}):(.*)$/.exec(p.id)
+      if (m) this.settingsHeld.folders.push({ serial: parseInt(m[1], 16), rel: m[2], last_path: p.path, unchecked: [], name: null, kind: p.guessed ? null : p.kind })
+    }
   }
+
+  /** Call `n` from now (0: the next) of command `name` fails. */
+  failOn(name: string, n = 0) { this.failAt.set(name, n) }
+  private call(name: string) {
+    this.calls.push(name)
+    const n = this.failAt.get(name)
+    if (n === undefined) return
+    if (n > 0) { this.failAt.set(name, n - 1); return }
+    this.failAt.delete(name)
+    throw new Error(`${name} failed`)
+  }
+  private now() { return structuredClone(this.settingsHeld) }
 
   /** Section `p.id` read again: a new stamp when its Works or unlisted files changed, as the core
    * gives (`decisions/2026/12/12/each-section-has-its-own-stamp.md`). A new id is a new Section. */
@@ -65,6 +88,7 @@ export class MemoryApi implements CatalogApi {
   }
   /** A read: every Section in `onDisk` (only `only`'s, when given) takes its place. */
   async scan(only: string | null = null) {
+    this.call('scan')
     for (const [id, p] of this.onDisk) if (only === null || only === id) { this.put(p); this.onDisk.delete(id) }
     return this.catalog()
   }
@@ -80,4 +104,48 @@ export class MemoryApi implements CatalogApi {
   async drivesAway() { return this.sections.filter(x => this.away.has(x.p.id)).map(x => x.p.id) }
   async marks() { return this.marksHeld }
   async thumbs() { return this.thumbsHeld }
+
+  async settings() { return this.now() }
+  async setSection(id: string, name: string | null, kind: Kind | null, rename: boolean) {
+    this.call('setSection')
+    const f = this.settingsHeld.folders.find(f => folderId(f) === id)
+    if (!f) throw new Error(`no folder ${id}`)
+    f.kind = kind
+    if (rename) f.name = name
+    return this.now()
+  }
+  async setFolder(id: string, kind: Kind | null, views: Record<string, string>) {
+    this.call('setFolder')
+    const of = this.settingsHeld.folder_kinds!
+    if (kind === null && !Object.keys(views).length) delete of[id]
+    else of[id] = { kind, views: { ...views } }
+    return this.now()
+  }
+  /** A folder made a Section: a checked folder of its own, and a Section with no Works until it is read. */
+  async splitFolder(id: string, kind: Kind, at: number | null = null) {
+    this.call('splitFolder')
+    const home = this.sections.find(x => id.startsWith(inside(x.p.id)))?.p
+    const m = /^([0-9A-F]{8}):(.*)$/.exec(id)
+    if (!home || !m) throw new Error(`no Section holds ${id}`)
+    const f = { serial: parseInt(m[1], 16), rel: m[2], last_path: '', unchecked: [], name: null, kind }
+    this.settingsHeld.folders.splice(at ?? this.settingsHeld.folders.length, 0, f)
+    delete this.settingsHeld.folder_kinds![id]
+    this.put({ ...home, id, name: m[2].slice(m[2].lastIndexOf('/') + 1), kind, guessed: false, split_from: home.id, w: [], u: [] })
+    return id
+  }
+  async putBack(id: string, kind: Kind, views: Record<string, string>) {
+    this.call('putBack')
+    const x = this.sections.find(x => x.p.id === id)
+    if (!x?.p.split_from) throw new Error(`${id} is not split out`)
+    this.settingsHeld.folders = this.settingsHeld.folders.filter(f => folderId(f) !== id)
+    this.settingsHeld.folder_kinds![id] = { kind, views: { ...views } }
+    this.sections = this.sections.filter(y => y !== x)
+    return x.p.split_from
+  }
+  async setOffered(id: string, offered: boolean) {
+    this.call('setOffered')
+    const o = this.settingsHeld.offered!.filter(x => x !== id)
+    this.settingsHeld.offered = offered ? [...o, id] : o
+    return this.now()
+  }
 }

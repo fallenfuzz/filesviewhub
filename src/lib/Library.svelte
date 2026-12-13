@@ -24,7 +24,8 @@
   import { tick, untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import type { Catalog, Detail, Item, KindPreview, LastMove, Marks, MoveScope, PhotoPlace, Reason, Section, Suggestion, Tab, Thumb, Unlisted, Work, CoverTarget } from './model'
-  import { showError, showToast } from './toast.svelte'
+  import type { Changes } from './changes'
+  import { hideError, showError, showToast } from './toast.svelte'
   import { api } from './api'
   import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './model'
   import { KINDS, S } from './strings'
@@ -41,13 +42,13 @@
   import { asideIn, reviewState, type Notes } from './review'
   import { authorsIn, type Authors } from './byline'
   import { closeMenu, menuOpen, openMenu, type MenuItem } from './menus.svelte'
-  import { diskOf as diskRel, folderKinds, homeOf, homesOf, kindAt, loadFolders, othersOf, offerable, ownEvent, ownOf, photoFolderOf, relsOf, viewFrom } from './folders.svelte'
+  import { diskOf as diskRel, folderKinds, homeOf, kindAt, othersOf, offerable, ownEvent, photoFolderOf, relsOf, viewFrom } from './folders.svelte'
   import { sectionOf } from './orphans'
   import { partsOf, shownIdOf } from './inside'
   import { cardsIn, homeCounts, homeList, lastTick as lastTickOf, newestOf, openedAt as openedAtOf, passes as passesOf, shownCards, shownSections, type Card as Shown, type Filters } from './cards'
   import { Tree, type Sub } from './tree'
 
-  let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, onputback, onoffer, onagain }: {
+  let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, changes, onagain }: {
     catalog: Catalog; marks: Marks; thumbs: Record<string, Thumb>; details: Record<string, Detail>; query: string; reading: boolean
     onopen: (w: Work, s: Section) => void; onmark: (w: Work, m: 'next' | 'done' | null) => void
     /** One Mark on several cards, with one Undo. */
@@ -69,10 +70,8 @@
     /** Opens Review's Move for a Photos Section or Photos folder (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`, `decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
     /** Opens Move for a Photos Section or Photos folder, from the year or month shown. */
     onmove: (s: PhotoPlace, scope?: MoveScope) => void
-    /** Puts a Split-out Section back into the Section it came from (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
-    onputback: (s: Section) => void
-    /** The offer of a kind per folder, answered: a kind for each folder, a Section of each, or put away (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
-    onoffer: (s: Section, list: Suggestion[], how: 'kinds' | 'sections' | 'away') => Promise<void>
+    /** The Section changes: Put back into, the offer of a kind per folder answered, a folder's view (`lib/changes.ts`). */
+    changes: Changes
     /** Forgets a photo's Review choice, so it waits for Review again. */
     onagain: (w: Work, i: Item) => void
   } = $props()
@@ -527,10 +526,37 @@
       return () => { gone = true }
     })
   })
+  /** The offer of a kind per folder (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`), answered: each folder takes the kind guessed for
+   * it, or becomes a Section of that kind, or the offer is put away. Either way it is not made
+   * again, and the toast's Undo puts back the folders and the offer as they were. */
   async function answer(o: { s: Section; list: Suggestion[] }, how: 'kinds' | 'sections' | 'away') {
     if (answering) return
     answering = true
-    try { await onoffer(o.s, o.list, how) } finally { answering = false }
+    try {
+      hideError()
+      const s = o.s, r = await changes.answerOffer(s, o.list, how)
+      if ('error' in r) return showError(r.error)
+      const made = S.madeEachSection(r.made.map(m => catalog.sections.find(x => x.id === m.id)?.name ?? m.rel))
+      const text = how === 'kinds' ? S.kindsSetEach(o.list.length, s.name)
+        : how === 'sections' ? (r.pin ? `${made}. ${S.keptKind(s.name, KINDS[s.kind].name)}` : made) : S.offerAway
+      showToast(text, async () => { await r.undo(); pageFocus() })
+      pageFocus()
+    } finally { answering = false }
+  }
+  /** The offer's buttons go with it: focus moves to the page, never to nothing. */
+  function pageFocus() {
+    const a = document.activeElement
+    if (!a || a === document.body || a.closest('.offer')) document.getElementById('works')?.focus()
+  }
+  /** Put back into <Section>: the Section it came from shows its folder again, which opens; the
+   * toast's Undo makes it a Section again. */
+  async function putBack(sec: Section) {
+    hideError()
+    const titles = catalog.sections.find(x => x.id === sec.split_from)?.links?.find(l => l.id === sec.id)?.folder
+    const r = await changes.putBackSection(sec)
+    if ('error' in r) return showError(r.error)
+    if (titles) go({ t: 'section', id: r.home.id, folder: titles })
+    showToast(S.putBackDone(sec.name, r.home.name), r.undo)
   }
   /** Home's Next up ends with a tile per checked folder, columns open or folded. */
   const homeFolders = $derived(view.t === 'next' && !q && sections.length > 0)
@@ -946,7 +972,7 @@
     if (settings.length) items.push({ sep: true }, ...settings)
     // A Split-out Section goes back into the Section it came from; one whose folder is gone is removed (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
     const from = !f.length && !home.gone ? fromOf(home) : undefined
-    if (from) items.push({ sep: true }, { label: S.putBackInto(from.name), icon: 'back', disabled: reading || !home.online, run: () => onputback(home) })
+    if (from) items.push({ sep: true }, { label: S.putBackInto(from.name), icon: 'back', disabled: reading || !home.online, run: () => putBack(home) })
     else if (!f.length) items.push({ sep: true }, { label: S.removeFromApp, icon: 'trash', danger: true, run: () => onforget(home) })
     return items
   }
@@ -969,7 +995,7 @@
       { label: S.chooseCover, icon: 'image', run: () => onchoosecover(coverOfFolder(to, [])) },
       { sep: true },
       { label: S.sectionSettings, icon: 'gear', hint: KINDS[home.kind].name + (home.guessed ? S.guessed : ''), disabled: !home.scanned_at, run: () => onkind(home) },
-      ...(from ? [{ label: S.putBackInto(from.name), icon: 'back', disabled: reading || !home.online, run: () => onputback(home) } as MenuItem] : []),
+      ...(from ? [{ label: S.putBackInto(from.name), icon: 'back', disabled: reading || !home.online, run: () => putBack(home) } as MenuItem] : []),
     ]
   }
   /** A subfolder row's menu: its folder's, with Expand or Collapse and the same for every row. */
@@ -1037,19 +1063,8 @@
   async function pickFolderView(v: string) {
     if (spot) {
       // A write that fails puts back the drives already written, so they never disagree.
-      const done: { key: string; was: ReturnType<typeof ownOf> }[] = []
-      try {
-        for (const h of homesOf(catalog, section!.id, folder)) {
-          const mine = ownOf(h.home, h.rel), views = { ...mine.views }, key = keyIn(h.home.id, h.rel)
-          if (v) views.folder = v
-          else delete views.folder
-          loadFolders(await api.setFolder(key, mine.kind, views))
-          done.push({ key, was: mine })
-        }
-      } catch (e) {
-        for (const d of done) await api.setFolder(d.key, d.was.kind, d.was.views).then(loadFolders).catch(() => {})
-        showError(S.notApplied(String(e)))
-      }
+      const r = await changes.setFolderView(section!.id, folder, v)
+      if ('error' in r) showError(S.notApplied(r.error))
     } else if (section) {
       const was = { ...(ui.views[section.id] ?? {}) }
       setViews(section.id, picksFor(section.kind, { ...was, folder: v }))
