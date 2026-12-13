@@ -31,10 +31,14 @@ test('what Marks hold, and nothing at all', () => {
   const none = p.noMarks()
   assert.ok(p.isEmpty(none))
   assert.ok(!p.anyOpened(none))
-  const m = { v: 2, marks: { a: { m: 'next', at: 1 } }, ticks: { a: { '01': 1, '02': 2 }, b: { '01': 3 } }, review: { 'S/x.jpg': { keep: true, at: 1 } }, opened: { c: 5 } }
+  const m = { v: 3, works: { a: { mark: { m: 'next', at: 1 }, ticks: { '01': 1, '02': 2 } }, b: { ticks: { '01': 3 } }, c: { opened: 5 } }, review: { 'S/x.jpg': { keep: true, at: 1 } } }
   assert.deepEqual(p.held(m), { marks: 1, ticks: 3, review: 1 })
   assert.ok(!p.isEmpty(m) && p.anyOpened(m))
-  assert.ok(!p.isEmpty({ ...p.noMarks(), opened: { c: 5 } }), 'a time opened alone is kept data')
+  assert.ok(!p.isEmpty({ ...p.noMarks(), works: { c: { opened: 5 } } }), 'a time opened alone is kept data')
+  // The orphan rule: every field but the time opened keeps a gone Work.
+  assert.deepEqual(p.keptIds(m), ['a', 'b'])
+  assert.ok(!p.keepsOrphan({ opened: 5 }) && !p.keepsOrphan({ ticks: {} }) && p.keepsOrphan({ ticks: { '01': 1 } }))
+  assert.ok(p.keepsOrphan({ opened: 5, note: { text: 'x', at: 1 } }), 'a field added later counts with no change')
   assert.deepEqual(p.marked(m), [['a', { m: 'next', at: 1 }]])
   assert.deepEqual(p.ticked(m).map(([id]) => id), ['a', 'b'])
   assert.deepEqual(p.ownTicks(m, 'a'), { '01': 1, '02': 2 })

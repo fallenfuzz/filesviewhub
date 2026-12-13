@@ -178,11 +178,11 @@ test('forget and rename change the heads alone and send no part', async () => {
 
 test('Marks and thumbnails: taken whole, or a batch added in place', async () => {
   const { api, store, told } = setup()
-  api.marksHeld = { v: 2, marks: { a: { m: 'next', at: 1 } }, ticks: {} }
+  api.marksHeld = { v: 3, works: { a: { mark: { m: 'next', at: 1 } } } }
   api.thumbsHeld = { done: [{ id: 'a', key: 'k', w: 1, h: 1, n: 1 }], left: 2 }
   await store.loadMarks()
   await store.loadThumbs()
-  assert.equal(store.marks.marks.a.m, 'next')
+  assert.equal(store.marks.works.a.mark.m, 'next')
   const held = store.thumbs
   store.gotThumbs({ done: [{ id: 'b', key: 'k2', w: 1, h: 1, n: 1 }], left: 0 })
   assert.equal(store.thumbs, held, 'added in place')

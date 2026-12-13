@@ -761,7 +761,7 @@ fn qa_speed_realistic_lines_on_c() {
 // ======================================================================================
 
 mod backup_qa {
-    use crate::store::{Choice, Mark, Marks};
+    use crate::marks::{Choice, Mark, Marks};
     use crate::{backup, read_backup, BACKUP_KIND};
     use serde_json::{json, Value};
     use std::time::Instant;
@@ -778,10 +778,10 @@ mod backup_qa {
 
     fn sample() -> Marks {
         let mut s = Marks::default();
-        s.marks.insert("0A1B2C3D:Книги/Мастер и Маргарита".into(), mark("done", 1_700_000_000));
-        s.marks.insert("0A1B2C3D:Courses/Rust".into(), mark("next", 1_700_000_001));
-        s.ticks.entry("0A1B2C3D:Courses/Rust".into()).or_default().insert("01 Intro.mp4".into(), 1_700_000_002);
-        s.ticks.entry("0A1B2C3D:Courses/Rust".into()).or_default().insert("02 Борроу.mp4".into(), 1_700_000_003);
+        s.works.entry("0A1B2C3D:Книги/Мастер и Маргарита".into()).or_default().mark = Some(mark("done", 1_700_000_000));
+        s.works.entry("0A1B2C3D:Courses/Rust".into()).or_default().mark = Some(mark("next", 1_700_000_001));
+        s.works.entry("0A1B2C3D:Courses/Rust".into()).or_default().ticks.insert("01 Intro.mp4".into(), 1_700_000_002);
+        s.works.entry("0A1B2C3D:Courses/Rust".into()).or_default().ticks.insert("02 Борроу.mp4".into(), 1_700_000_003);
         s.review.insert("0A1B2C3D:Camera/IMG_1.jpg".into(), choice(false, 1_700_000_004));
         s.review.insert("0A1B2C3D:Camera/IMG_2.jpg".into(), Choice { keep: true, at: 1_700_000_005, size: None });
         s
@@ -846,7 +846,7 @@ mod backup_qa {
         assert_eq!(count_v_keys(&text), 1, "exactly one top-level v: {text}");
         let top: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(top["kind"], "filesviewhub-marks");
-        assert_eq!(top["v"], 2, "the Marks' own version");
+        assert_eq!(top["v"], 3, "the Marks' own version");
     }
 
     #[test]
@@ -860,7 +860,7 @@ mod backup_qa {
     fn qa_empty_backup_round_trips() {
         let text = saved_text(Marks::default(), json!({}), "empty.json");
         let b = read_backup(&text).unwrap();
-        assert!(b.marks.marks.is_empty() && b.marks.ticks.is_empty() && b.marks.review.is_empty());
+        assert!(b.marks.mark_count() == 0 && b.marks.tick_count() == 0 && b.marks.review.is_empty());
         assert_eq!(b.ui, json!({}));
         assert_eq!(count_v_keys(&text), 1);
     }
@@ -890,15 +890,15 @@ mod backup_qa {
             format!("0A1B2C3D:{}", "Очень длинное имя/".repeat(2_000)),
         ];
         for (i, id) in ids.iter().enumerate() {
-            m.marks.insert(id.clone(), mark("done", i as u64));
-            m.ticks.entry(id.clone()).or_default().insert(format!("{id}/item \"x\""), i as u64);
+            m.works.entry(id.clone()).or_default().mark = Some(mark("done", i as u64));
+            m.works.entry(id.clone()).or_default().ticks.insert(format!("{id}/item \"x\""), i as u64);
             m.review.insert(id.clone(), choice(i % 2 == 0, i as u64));
         }
         let text = saved_text(m.clone(), json!({"q": "\"\\"}), "awkward.json");
         let b = read_backup(&text).unwrap();
         assert_eq!(as_value(&b.marks), as_value(&m));
         for id in &ids {
-            assert!(b.marks.marks.contains_key(id), "id kept: {:.60}", id);
+            assert!(b.marks.mark(id).is_some(), "id kept: {:.60}", id);
         }
         assert_eq!(count_v_keys(&text), 1);
     }
@@ -907,10 +907,10 @@ mod backup_qa {
     fn qa_large_backup_reads_fast() {
         let mut m = Marks::default();
         for i in 0..50_000u64 {
-            m.marks.insert(format!("0A1B2C3D:Section {}/Работа номер {i}", i % 40), mark(if i % 2 == 0 { "done" } else { "next" }, 1_700_000_000 + i));
+            m.works.entry(format!("0A1B2C3D:Section {}/Работа номер {i}", i % 40)).or_default().mark = Some(mark(if i % 2 == 0 { "done" } else { "next" }, 1_700_000_000 + i));
         }
         for i in 0..2_000u64 {
-            let t = m.ticks.entry(format!("0A1B2C3D:Courses/{i}")).or_default();
+            let t = &mut m.works.entry(format!("0A1B2C3D:Courses/{i}")).or_default().ticks;
             for j in 0..10 {
                 t.insert(format!("{j:02} lesson.mp4"), i);
             }
@@ -923,8 +923,8 @@ mod backup_qa {
         let b = read_backup(&text).unwrap();
         let ms = t.elapsed().as_millis();
         eprintln!("QA backup: {} bytes read in {ms} ms", text.len());
-        assert_eq!(b.marks.marks.len(), 50_000);
-        assert_eq!(b.marks.ticks.values().map(|t| t.len()).sum::<usize>(), 20_000);
+        assert_eq!(b.marks.mark_count(), 50_000);
+        assert_eq!(b.marks.tick_count(), 20_000);
         assert_eq!(b.marks.review.len(), 20_000);
         assert_eq!(as_value(&b.marks), as_value(&m));
         // CI runners are slower than a person's PC: three times the time there.
@@ -939,9 +939,9 @@ mod backup_qa {
         // Exactly the shape the old Backup struct wrote: kind, its own v:1, then the flattened Marks.
         let text = r#"{"kind":"filesviewhub-marks","v":1,"v":2,"marks":{"0A1B2C3D:Книги/Дюна":{"m":"done","at":10}},"ticks":{"0A1B2C3D:C/":{"01":11}},"review":{"0A1B2C3D:Camera/a.jpg":{"keep":false,"at":12,"size":5}},"ui":{"size":"compact"}}"#;
         let b = read_backup(text).expect("a pre-fix backup reads");
-        assert_eq!(b.marks.marks["0A1B2C3D:Книги/Дюна"].m, "done");
-        assert_eq!(b.marks.marks["0A1B2C3D:Книги/Дюна"].at, 10);
-        assert_eq!(b.marks.ticks["0A1B2C3D:C/"]["01"], 11);
+        assert_eq!(b.marks.mark("0A1B2C3D:Книги/Дюна").unwrap().m, "done");
+        assert_eq!(b.marks.mark("0A1B2C3D:Книги/Дюна").unwrap().at, 10);
+        assert_eq!(b.marks.works["0A1B2C3D:C/"].ticks["01"], 11);
         assert!(!b.marks.review["0A1B2C3D:Camera/a.jpg"].keep);
         assert_eq!(b.ui, json!({"size": "compact"}));
     }
@@ -968,8 +968,8 @@ mod backup_qa {
     #[test]
     fn qa_missing_review_ticks_ui_read_as_empty() {
         let b = read_backup(r#"{"kind":"filesviewhub-marks","v":2,"marks":{"a":{"m":"next","at":1}}}"#).unwrap();
-        assert_eq!(b.marks.marks.len(), 1);
-        assert!(b.marks.ticks.is_empty());
+        assert_eq!(b.marks.mark_count(), 1);
+        assert!(b.marks.tick_count() == 0);
         assert!(b.marks.review.is_empty());
         assert!(b.ui.is_null(), "no ui: the current settings stay");
     }
@@ -978,15 +978,15 @@ mod backup_qa {
     fn qa_v1_backup_with_no_ticks_reads() {
         // store.rs: "Version 1 had no Ticks and reads as version 2 with none."
         let b = read_backup(r#"{"kind":"filesviewhub-marks","v":1,"marks":{"a":{"m":"done","at":3}}}"#).unwrap();
-        assert_eq!(b.marks.marks["a"].at, 3);
-        assert!(b.marks.ticks.is_empty());
+        assert_eq!(b.marks.mark("a").unwrap().at, 3);
+        assert!(b.marks.tick_count() == 0);
     }
 
     #[test]
     fn qa_extra_unknown_keys_are_ignored() {
         let b = read_backup(r#"{"kind":"filesviewhub-marks","v":2,"marks":{"a":{"m":"done","at":3,"extra":true}},"future":[1,2],"note":"hi","ui":{"x":1}}"#)
             .expect("unknown keys do not refuse a backup");
-        assert_eq!(b.marks.marks["a"].m, "done");
+        assert_eq!(b.marks.mark("a").unwrap().m, "done");
         assert_eq!(b.ui, json!({"x": 1}));
     }
 
@@ -1027,15 +1027,15 @@ mod backup_qa {
     #[test]
     fn a_storeddata_marks_file_reads_as_a_backup() {
         let b = read_backup(r#"{"v":2,"marks":{"a":{"m":"next","at":1}},"ticks":{},"review":{}}"#).unwrap();
-        assert_eq!(b.marks.marks.len(), 1);
-        assert!(read_backup(r#"{"v":3,"marks":{}}"#).err().unwrap().contains("newer"));
+        assert_eq!(b.marks.mark_count(), 1);
+        assert!(read_backup(r#"{"v":4,"works":{}}"#).err().unwrap().contains("newer"));
         refused(r#"{"v":2,"marks":[]}"#);
     }
 
     #[test]
     fn qa_right_kind_but_wrong_shape_is_refused() {
         let cases = [
-            // marks missing entirely (Marks.marks has no default).
+            // marks missing entirely (a backup with no Marks: no `works` after its upgrade).
             r#"{"kind":"filesviewhub-marks","v":2}"#,
             // v missing, a string, negative.
             r#"{"kind":"filesviewhub-marks","marks":{}}"#,
@@ -1061,12 +1061,12 @@ mod backup_qa {
     fn qa_newer_version_is_refused_and_older_reads() {
         // e9b055a: a backup from a newer app is refused with its own message, never read in part.
         let newer = "This backup was saved by a newer FilesViewHub. Use that version to add it.";
-        for v in [3u64, 4, 4_294_967_295] {
+        for v in [4u64, 5, 4_294_967_295] {
             let t = format!(r#"{{"kind":"filesviewhub-marks","v":{v},"marks":{{"a":{{"m":"done","at":1}}}}}}"#);
             assert_eq!(read_backup(&t).err().as_deref(), Some(newer), "v {v}");
         }
-        for v in [1, 2] {
-            let t = format!(r#"{{"kind":"filesviewhub-marks","v":{v},"marks":{{}}}}"#);
+        for v in [1, 2, 3] {
+            let t = format!(r#"{{"kind":"filesviewhub-marks","v":{v},"{}":{{}}}}"#, if v < 3 { "marks" } else { "works" });
             assert!(read_backup(&t).is_ok(), "v {v} reads");
         }
         // The current app's own backup is never refused as newer.
@@ -1078,7 +1078,7 @@ mod backup_qa {
     fn observe(label: &str, text: &str) -> Result<crate::Backup, String> {
         let r = read_backup(text);
         match &r {
-            Ok(b) => eprintln!("QA observe [{label}]: READS, v={}, marks={}, ui={}", b.marks.v, b.marks.marks.len(), b.ui),
+            Ok(b) => eprintln!("QA observe [{label}]: READS, v={}, marks={}, ui={}", b.marks.v, b.marks.mark_count(), b.ui),
             Err(e) => eprintln!("QA observe [{label}]: REFUSED: {e}"),
         }
         r
@@ -1094,7 +1094,7 @@ mod backup_qa {
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.starts_with('\u{FEFF}'), "read_to_string keeps the BOM");
         let b = crate::read_backup(&text).expect("a backup re-saved by a text editor with a BOM reads");
-        assert_eq!(b.marks.marks["a"].m, "done");
+        assert_eq!(b.marks.mark("a").unwrap().m, "done");
     }
 
     #[test]
@@ -1125,27 +1125,27 @@ mod backup_qa {
     /// What import_marks does with a backup's text: read it, then merge into the app's Marks.
     fn import(into: &mut Marks, text: &str) -> usize {
         let b = read_backup(text).unwrap();
-        into.merge(b.marks)
+        into.add_backup(b.marks)
     }
 
     #[test]
     fn qa_merge_keeps_the_later_mark_even_when_both_are_the_same_mark() {
         let mut mine = Marks::default();
-        mine.marks.insert("same-older".into(), mark("done", 100));
-        mine.marks.insert("same-newer".into(), mark("done", 300));
-        mine.marks.insert("diff-older".into(), mark("next", 100));
-        mine.marks.insert("diff-newer".into(), mark("next", 300));
-        mine.marks.insert("tie".into(), mark("next", 200));
+        mine.works.entry("same-older".into()).or_default().mark = Some(mark("done", 100));
+        mine.works.entry("same-newer".into()).or_default().mark = Some(mark("done", 300));
+        mine.works.entry("diff-older".into()).or_default().mark = Some(mark("next", 100));
+        mine.works.entry("diff-newer".into()).or_default().mark = Some(mark("next", 300));
+        mine.works.entry("tie".into()).or_default().mark = Some(mark("next", 200));
         let mut theirs = Marks::default();
-        theirs.marks.insert("same-older".into(), mark("done", 200));
-        theirs.marks.insert("same-newer".into(), mark("done", 200));
-        theirs.marks.insert("diff-older".into(), mark("done", 200));
-        theirs.marks.insert("diff-newer".into(), mark("done", 200));
-        theirs.marks.insert("tie".into(), mark("done", 200));
-        theirs.marks.insert("only-theirs".into(), mark("next", 1));
+        theirs.works.entry("same-older".into()).or_default().mark = Some(mark("done", 200));
+        theirs.works.entry("same-newer".into()).or_default().mark = Some(mark("done", 200));
+        theirs.works.entry("diff-older".into()).or_default().mark = Some(mark("done", 200));
+        theirs.works.entry("diff-newer".into()).or_default().mark = Some(mark("done", 200));
+        theirs.works.entry("tie".into()).or_default().mark = Some(mark("done", 200));
+        theirs.works.entry("only-theirs".into()).or_default().mark = Some(mark("next", 1));
         let text = serde_json::to_string(&backup(theirs, Value::Null)).unwrap();
         import(&mut mine, &text);
-        let got = |id: &str| (mine.marks[id].m.clone(), mine.marks[id].at);
+        let got = |id: &str| (mine.mark(id).unwrap().m.clone(), mine.mark(id).unwrap().at);
         assert_eq!(got("same-older"), ("done".into(), 200), "same Mark, backup later: its time wins");
         assert_eq!(got("same-newer"), ("done".into(), 300));
         assert_eq!(got("diff-older"), ("done".into(), 200));
@@ -1157,19 +1157,19 @@ mod backup_qa {
     #[test]
     fn qa_merge_keeps_the_earlier_tick_time() {
         let mut mine = Marks::default();
-        mine.ticks.entry("w".into()).or_default().insert("a".into(), 50);
-        mine.ticks.entry("w".into()).or_default().insert("b".into(), 500);
+        mine.works.entry("w".into()).or_default().ticks.insert("a".into(), 50);
+        mine.works.entry("w".into()).or_default().ticks.insert("b".into(), 500);
         let mut theirs = Marks::default();
-        theirs.ticks.entry("w".into()).or_default().insert("a".into(), 100);
-        theirs.ticks.entry("w".into()).or_default().insert("b".into(), 200);
-        theirs.ticks.entry("w".into()).or_default().insert("c".into(), 7);
-        theirs.ticks.entry("w2".into()).or_default().insert("x".into(), 9);
+        theirs.works.entry("w".into()).or_default().ticks.insert("a".into(), 100);
+        theirs.works.entry("w".into()).or_default().ticks.insert("b".into(), 200);
+        theirs.works.entry("w".into()).or_default().ticks.insert("c".into(), 7);
+        theirs.works.entry("w2".into()).or_default().ticks.insert("x".into(), 9);
         let text = serde_json::to_string(&backup(theirs, Value::Null)).unwrap();
         import(&mut mine, &text);
-        assert_eq!(mine.ticks["w"]["a"], 50);
-        assert_eq!(mine.ticks["w"]["b"], 200);
-        assert_eq!(mine.ticks["w"]["c"], 7);
-        assert_eq!(mine.ticks["w2"]["x"], 9);
+        assert_eq!(mine.works["w"].ticks["a"], 50);
+        assert_eq!(mine.works["w"].ticks["b"], 200);
+        assert_eq!(mine.works["w"].ticks["c"], 7);
+        assert_eq!(mine.works["w2"].ticks["x"], 9);
     }
 
     #[test]
@@ -1200,7 +1200,7 @@ mod backup_qa {
     #[test]
     fn qa_importing_twice_is_idempotent() {
         let mut theirs = sample();
-        theirs.marks.insert("extra".into(), mark("next", 9));
+        theirs.works.entry("extra".into()).or_default().mark = Some(mark("next", 9));
         let text = serde_json::to_string(&backup(theirs, Value::Null)).unwrap();
         let mut mine = Marks::default();
         let first = import(&mut mine, &text);
@@ -1221,7 +1221,7 @@ mod backup_qa {
 #[test]
 fn qa_backup_made_before_an_undone_move_brings_back_no_choice_of_the_photos_put_back() {
     use crate::moves;
-    use crate::store::{Choice, Marks};
+    use crate::marks::{Choice, Marks};
     let base = scratch("import-114");
     let _ = std::fs::remove_dir_all(&base);
     let (d, data) = (base.join("Photos"), base.join("data"));

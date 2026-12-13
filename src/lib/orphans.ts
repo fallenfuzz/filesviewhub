@@ -1,7 +1,7 @@
 // Orphaned Marks (`decisions/2026/09/30/work-id-is-its-path.md`): Marks and Ticks whose Work or item is gone from the catalog, usually
 // after a rename or move. Never matched automatically: Works that may be the same are only offered.
 import { inside, keyOf, type Catalog, type Marks, type Section, type Work } from './model'
-import { markOf, marked, ticked } from './progress'
+import { keptIds, markOf, ticked } from './progress'
 
 export interface Orphans {
   /** Works gone with their Mark or Ticks. */
@@ -15,7 +15,7 @@ export const sectionOf = (catalog: Catalog, id: string): Section | undefined =>
 
 export function orphansOf(catalog: Catalog, marks: Marks): Orphans {
   // One pass over every Work, looking up only the marked ones: a catalog can hold 600,000.
-  const want = new Set([...marked(marks), ...ticked(marks)].map(([id]) => id))
+  const want = new Set(keptIds(marks))
   const here = new Map<string, Work>()
   for (const s of catalog.sections) for (const w of s.works) if (want.has(w.id)) here.set(w.id, w)
   // A Work in a Section that is not connected is not orphaned: it is only away.

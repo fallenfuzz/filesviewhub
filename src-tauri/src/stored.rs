@@ -7,7 +7,8 @@
 //! Before a file is upgraded the old one is kept as `<name>.v<N>.json`.
 
 use crate::scan::Catalog;
-use crate::store::{self, Marks, Settings};
+use crate::marks::{self, Marks};
+use crate::store::{self, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -18,8 +19,8 @@ type Step = fn(&mut Value);
 /// to it: `steps[0]` takes version 1 to 2, and so on.
 const KEPT: [(&str, u32, &[Step]); 4] = [
     ("settings.json", 1, &[]),
-    // Version 1 had no Ticks; version 2 reads it with none.
-    ("marks.json", 2, &[|_| {}]),
+    // Version 1 had no Ticks; version 2 reads it with none. Version 3 keeps one record per Work.
+    ("marks.json", marks::VERSION, &[|_| {}, marks::v2_to_v3]),
     ("covers.json", 1, &[]),
     ("moves.json", 1, &[]),
 ];
@@ -111,10 +112,47 @@ pub fn open(dir: &Path) -> Result<Opened, Refused> {
     }
     let mut settings: Settings = store::load_in(&dir.join("settings.json"), dir);
     let mut catalog = open_catalog(dir);
-    let mut marks: Marks = store::load_in(&dir.join("marks.json"), dir);
-    marks.v = Marks::default().v;
+    let mut marks = open_marks(dir);
     old_drive_keys(dir, &mut settings, &mut catalog, &mut marks);
     Ok(Opened { settings, catalog, marks, brought })
+}
+
+/// Takes the JSON of a `marks.json` or Marks backup of an older version to the current one, as
+/// opening StoredData does; one of a newer version stays as it is.
+pub fn upgrade_marks(val: &mut Value) {
+    let (_, to, steps) = KEPT.iter().find(|(name, ..)| *name == "marks.json").expect("marks.json is kept");
+    let from = v_of(val);
+    if from >= *to {
+        return;
+    }
+    step_up(val, from, *to, steps);
+}
+
+/// Runs the steps that take JSON of version `from` to `to`.
+fn step_up(val: &mut Value, from: u32, to: u32, steps: &[Step]) {
+    for step in &steps[(from - 1) as usize..(to - 1) as usize] {
+        step(val);
+    }
+    val["v"] = to.into();
+}
+
+/// The Marks, upgraded as they are read: a `marks.json` the upgrade above could not write (a
+/// program holding it) still reads whole, and the next save writes it in the current version. Set
+/// aside only when even that fails. Records left holding nothing are dropped.
+fn open_marks(dir: &Path) -> Marks {
+    let path = dir.join("marks.json");
+    let read = std::fs::read_to_string(&path).ok().and_then(|text| {
+        let mut v: Value = serde_json::from_str(text.strip_prefix('\u{FEFF}').unwrap_or(&text)).ok()?;
+        if v_of(&v) > marks::VERSION {
+            return None;
+        }
+        upgrade_marks(&mut v);
+        serde_json::from_value::<Marks>(v).ok()
+    });
+    let mut m = read.unwrap_or_else(|| store::load_in(&path, dir));
+    m.v = marks::VERSION;
+    m.edit_all(|_| {});
+    m
 }
 
 /// The version a file says it is, 1 when it says none; None when there is no file or it is not
@@ -196,10 +234,7 @@ fn upgrade(dir: &Path, name: &str, to: u32, steps: &[Step]) -> Result<(), String
     if !kept.exists() {
         copy_flushed(&path, &kept).map_err(|e| e.to_string())?;
     }
-    for step in &steps[(from - 1) as usize..(to - 1) as usize] {
-        step(&mut val);
-    }
-    val["v"] = to.into();
+    step_up(&mut val, from, to, steps);
     store::save(&path, &val)?;
     log::info!("{name} upgraded from version {from} to {to}; the old one is kept as {}", kept.display());
     Ok(())
@@ -334,7 +369,7 @@ pub fn empty(dir: &Path) -> bool {
     };
     let damaged = std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".damaged"));
     let pictures = std::fs::read_dir(dir.join("Covers")).into_iter().flatten().next().is_some();
-    !damaged && !pictures && none("settings.json", &["folders"]) && none("marks.json", &["marks", "ticks", "review", "opened"]) && none("covers.json", &["by"]) && none("moves.json", &["moves"])
+    !damaged && !pictures && none("settings.json", &["folders"]) && none("marks.json", &["works", "marks", "ticks", "review", "opened"]) && none("covers.json", &["by"]) && none("moves.json", &["moves"])
 }
 
 /// Renames, tried again for 5 s: on Windows a virus checker or indexer holds a new file a moment.
@@ -522,16 +557,40 @@ mod tests {
         std::fs::write(dir.join(name), fixture(fixture_name)).unwrap();
     }
 
+    /// An upgrade that could not write `marks.json` (a program holding it) loses nothing: the
+    /// file of version 2 still reads whole, upgraded in memory, and is never set aside.
+    #[test]
+    fn marks_the_upgrade_could_not_write_still_read_whole() {
+        let d = temp("marks-unwritten");
+        put(&d, "marks.json", "marks-v2.json");
+        let m = open_marks(&d);
+        assert_eq!((m.mark_count(), m.tick_count(), m.review.len()), (2, 1, 1));
+        assert!(m.works.values().any(|r| r.opened.is_some()));
+        assert_eq!(std::fs::read_to_string(d.join("marks.json")).unwrap(), fixture("marks-v2.json"), "left as it was");
+        assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("damaged")));
+        // A record a file holds with nothing in it is dropped as it is read.
+        std::fs::write(d.join("marks.json"), r#"{"v":2,"marks":{"a":null},"opened":{"b":null}}"#).unwrap();
+        assert!(open_marks(&d).is_empty());
+    }
+
+    /// Each kept file has one upgrade step for each version before its own.
+    #[test]
+    fn every_kept_file_has_its_steps() {
+        for (name, to, steps) in KEPT {
+            assert_eq!(steps.len() as u32, to - 1, "{name}");
+        }
+    }
+
     #[test]
     fn every_current_file_opens_as_it_is() {
         let d = temp("current");
-        for (name, f) in [("settings.json", "settings-v1.json"), ("marks.json", "marks-v2.json"), ("covers.json", "covers-v1.json"), ("moves.json", "moves-v1.json"), ("catalog.json", "catalog-v3.json")] {
+        for (name, f) in [("settings.json", "settings-v1.json"), ("marks.json", "marks-v3.json"), ("covers.json", "covers-v1.json"), ("moves.json", "moves-v1.json"), ("catalog.json", "catalog-v3.json")] {
             put(&d, name, f);
         }
         let before: Vec<_> = KEPT.iter().map(|(n, ..)| std::fs::read(d.join(n)).unwrap()).collect();
         let o = open(&d).unwrap();
         assert!(!o.settings.folders.is_empty());
-        assert!(!o.marks.marks.is_empty() && !o.marks.ticks.is_empty() && !o.marks.review.is_empty() && !o.marks.opened.is_empty());
+        assert!(o.marks.mark_count() > 0 && o.marks.tick_count() > 0 && !o.marks.review.is_empty() && !o.marks.works.values().all(|r| r.opened.is_none()));
         assert!(!o.catalog.sections.is_empty() && o.catalog.v == crate::packed::VERSION);
         let after: Vec<_> = KEPT.iter().map(|(n, ..)| std::fs::read(d.join(n)).unwrap()).collect();
         assert_eq!(before, after, "a file of the current version was written again");
@@ -544,14 +603,28 @@ mod tests {
         put(&d, "marks.json", "marks-v1.json");
         let o = open(&d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("marks.v1.json")).unwrap(), fixture("marks-v1.json"));
-        assert_eq!(version(&d.join("marks.json")), Some(2));
-        let was: Marks = serde_json::from_str(&fixture("marks-v1.json")).unwrap();
-        assert_eq!(o.marks.marks.len(), was.marks.len());
-        assert!(o.marks.marks.keys().all(|k| was.marks.contains_key(k)));
+        assert_eq!(version(&d.join("marks.json")), Some(3));
+        let was: Value = serde_json::from_str(&fixture("marks-v1.json")).unwrap();
+        let was = was["marks"].as_object().unwrap();
+        assert_eq!(o.marks.mark_count(), was.len());
+        assert!(was.iter().all(|(k, m)| o.marks.mark(k).is_some_and(|x| x.m == m["m"] && x.at == m["at"])));
         // Opened again, it is current: the copy kept first stays as it was.
         std::fs::write(d.join("marks.v1.json"), "kept").unwrap();
         open(&d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("marks.v1.json")).unwrap(), "kept");
+    }
+
+    /// Version 2, the last with separate maps, is kept and becomes one record per Work with
+    /// every Mark, Tick, Review choice and time opened in it.
+    #[test]
+    fn version_2_marks_are_kept_and_become_one_record_per_work() {
+        let d = temp("marks-v2");
+        put(&d, "marks.json", "marks-v2.json");
+        let o = open(&d).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("marks.v2.json")).unwrap(), fixture("marks-v2.json"));
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(d.join("marks.json")).unwrap()).unwrap();
+        assert_eq!(now, serde_json::from_str::<Value>(&fixture("marks-v3.json")).unwrap());
+        assert_eq!((o.marks.mark_count(), o.marks.tick_count(), o.marks.review.len()), (2, 1, 1));
     }
 
     #[test]
@@ -578,7 +651,7 @@ mod tests {
     /// A newer file that cannot be made again stops the app, and nothing in StoredData changes.
     #[test]
     fn a_newer_kept_file_refuses_and_changes_nothing() {
-        for (name, f, v) in [("settings.json", "settings-v2.json", 2), ("marks.json", "marks-v3.json", 3), ("covers.json", "covers-v2.json", 2), ("moves.json", "moves-v2.json", 2)] {
+        for (name, f, v) in [("settings.json", "settings-v2.json", 2), ("marks.json", "marks-v4.json", 4), ("covers.json", "covers-v2.json", 2), ("moves.json", "moves-v2.json", 2)] {
             let d = temp(&format!("newer-{name}"));
             put(&d, name, f);
             put(&d, "catalog.json", "catalog-v1.json");
@@ -635,7 +708,7 @@ mod tests {
         assert!(source(&own, &own).is_err(), "an empty folder was taken");
         put(&own, "settings.json", "settings-v1.json");
         assert!(source(&own, &own).unwrap_err().contains("own"));
-        put(&old.join("StoredData"), "marks.json", "marks-v3.json");
+        put(&old.join("StoredData"), "marks.json", "marks-v4.json");
         assert!(source(&old, &own).unwrap_err().contains("newer"));
     }
 
@@ -662,7 +735,7 @@ mod tests {
         assert_eq!(std::fs::read(own.join("Covers").join("0123456789abcdef.jpg")).unwrap(), b"jpeg");
         assert_eq!(std::fs::read(own.join("Cache").join("thumbs.json")).unwrap(), b"{\"v\":1,\"files\":{}}");
         assert_eq!(std::fs::read_to_string(own.join("marks.v1.json")).unwrap(), fixture("marks-v1.json"), "the brought Marks were not kept before their upgrade");
-        assert!(!o.settings.folders.is_empty() && !o.marks.marks.is_empty() && !o.catalog.sections.is_empty());
+        assert!(!o.settings.folders.is_empty() && o.marks.mark_count() > 0 && !o.catalog.sections.is_empty());
         let all_after = { let mut v = vec![]; let mut s = vec![src.clone()]; while let Some(d) = s.pop() { for e in std::fs::read_dir(d).unwrap() { let p = e.unwrap().path(); if p.is_dir() { s.push(p) } else { v.push((p.clone(), std::fs::read(&p).unwrap())) } } } v.sort(); v };
         assert_eq!(all_before, all_after, "the older copy changed");
     }
@@ -674,14 +747,14 @@ mod tests {
         std::fs::write(own.join(BRINGING).join("marks.json"), fixture("marks-v2.json")).unwrap();
         std::fs::write(own.join("marks.json"), b"{\"v\":2,\"marks\":{}}").unwrap();
         let o = open(&own).unwrap();
-        assert!(o.brought.is_none() && o.marks.marks.is_empty() && !own.join(BRINGING).exists());
+        assert!(o.brought.is_none() && o.marks.mark_count() == 0 && !own.join(BRINGING).exists());
         // Moving begun, with marks.json moved and Cache not yet: the next start moves the rest.
         let src = older_copy("cut-src").join("StoredData");
         bring(&src, &own).unwrap();
         std::fs::rename(own.join(BRINGING).join(DONE), own.join(BRINGING).join(MOVING)).unwrap();
         std::fs::rename(own.join(BRINGING).join("marks.json"), own.join("marks.json")).unwrap();
         let o = open(&own).unwrap();
-        assert!(o.brought.is_some_and(|b| b.unused.is_none()) && !o.marks.marks.is_empty());
+        assert!(o.brought.is_some_and(|b| b.unused.is_none()) && o.marks.mark_count() > 0);
         assert!(own.join("Cache").join("thumbs.json").exists() && !own.join(BRINGING).exists());
     }
 
@@ -692,10 +765,10 @@ mod tests {
         let own = temp("leftover");
         let src = older_copy("leftover-src").join("StoredData");
         bring(&src, &own).unwrap();
-        put(&own, "marks.json", "marks-v2.json");
+        put(&own, "marks.json", "marks-v3.json");
         let o = open(&own).unwrap();
         assert!(o.brought.as_ref().is_some_and(|b| b.unused.as_deref().is_some_and(|u| u.contains("Brought-not-used-"))));
-        assert_eq!(std::fs::read_to_string(own.join("marks.json")).unwrap(), fixture("marks-v2.json"));
+        assert_eq!(std::fs::read_to_string(own.join("marks.json")).unwrap(), fixture("marks-v3.json"));
         let unused: Vec<_> = std::fs::read_dir(&own).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Brought-not-used-")).collect();
         assert_eq!(unused.len(), 1);
         assert_eq!(std::fs::read_to_string(own.join(&unused[0]).join("marks.json")).unwrap(), fixture("marks-v1.json"));
@@ -739,7 +812,7 @@ mod tests {
     fn a_whole_temporary_file_takes_the_place_of_a_missing_one() {
         let d = temp("tmp");
         std::fs::write(d.join("marks.json.tmp"), fixture("marks-v2.json")).unwrap();
-        assert!(!open(&d).unwrap().marks.marks.is_empty());
+        assert!(open(&d).unwrap().marks.mark_count() > 0);
         std::fs::write(d.join("settings.json.tmp"), b"{\"v\":1,\"fol").unwrap();
         assert!(open(&d).unwrap().settings.folders.is_empty() && d.join("settings.json.tmp").exists());
     }

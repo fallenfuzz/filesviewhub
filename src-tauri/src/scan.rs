@@ -1989,11 +1989,11 @@ mod tests {
         events("S", &tree, &dir, &mut crate::photos::Dates::load(None), 4 * 3600, &mut works, &mut unlisted);
         let sec = Section { id: "S".into(), name: "S".into(), path: dir.to_string_lossy().into(), drive: "E:".into(), kind: Kind::Photos, guessed: false, online: true,
             gone: false, files: 4, works, scanned_at: 0, unlisted, empty: vec![], whole_tree: false, split_from: None, links: vec![] };
-        let review = HashMap::from([("S/2025/VID_20210304_070809_00_003.insv".to_string(), crate::store::Choice { keep: false, at: 1, size: None })]);
+        let review = HashMap::from([("S/2025/VID_20210304_070809_00_003.insv".to_string(), crate::marks::Choice { keep: false, at: 1, size: None })]);
         let (photos, previews) = crate::shots::to_move(&sec, "S", &review, None);
         assert_eq!(photos.iter().map(|p| p.rel.as_str()).collect::<Vec<_>>(), [files[0], files[1]]);
         assert_eq!(previews, 1);
-        let both = HashMap::from([files[0], files[2]].map(|f| (format!("S/{f}"), crate::store::Choice { keep: false, at: 1, size: None })));
+        let both = HashMap::from([files[0], files[2]].map(|f| (format!("S/{f}"), crate::marks::Choice { keep: false, at: 1, size: None })));
         let ticked = HashSet::from([files[2].to_string()]);
         let (only, n) = crate::shots::to_move(&sec, "S", &both, Some(&ticked));
         assert_eq!((only.iter().map(|p| p.rel.as_str()).collect::<Vec<_>>(), n), (vec![files[2], files[3]], 1), "an unticked video stays, and its preview with it");
@@ -2004,11 +2004,11 @@ mod tests {
         let mut pair = sec2.works.iter().find(|w| w.items.iter().any(|i| i.rel == files[0])).unwrap().items.iter().find(|i| i.rel == files[0]).unwrap().clone();
         (pair.rel, pair.name) = (lens.into(), lens[5..].into());
         sec2.works.iter_mut().find(|w| w.items.iter().any(|i| i.rel == files[0])).unwrap().items.push(pair);
-        let two = HashMap::from([files[0], lens].map(|f| (format!("S/{f}"), crate::store::Choice { keep: false, at: 1, size: None })));
+        let two = HashMap::from([files[0], lens].map(|f| (format!("S/{f}"), crate::marks::Choice { keep: false, at: 1, size: None })));
         let rels = |t: &[&str]| crate::shots::to_move(&sec2, "S", &two, Some(&t.iter().map(|x| x.to_string()).collect())).0.into_iter().map(|p| p.rel).collect::<Vec<_>>();
         assert_eq!(rels(&[files[0]]), [files[0]], "half a shot ticked: its preview stays with the other half");
         assert_eq!(rels(&[files[0], lens]), [files[0], lens, files[1]]);
-        let one = HashMap::from([(format!("S/{}", files[0]), crate::store::Choice { keep: false, at: 1, size: None })]);
+        let one = HashMap::from([(format!("S/{}", files[0]), crate::marks::Choice { keep: false, at: 1, size: None })]);
         assert_eq!(crate::shots::to_move(&sec2, "S", &one, None).0.len(), 1, "half a shot not needed: its preview stays with the half kept");
         std::fs::remove_file(dir.join(lens)).unwrap();
         let jf = dir.with_file_name("insta360-move-test-data").join("moves.json");
@@ -2939,7 +2939,7 @@ mod tests {
         assert_eq!(shape(&again.works), shape(&sec.works), "C# Two and Pics #2 stay");
         let ev = sec.works.iter().find(|w| w.event).unwrap();
         assert_eq!(place_of(ev), "00000001:S/Pics #2");
-        let review = HashMap::from([("00000001:S/Pics #2/IMG_20240301_101500.jpg".to_string(), crate::store::Choice { keep: false, at: 1, size: None })]);
+        let review = HashMap::from([("00000001:S/Pics #2/IMG_20240301_101500.jpg".to_string(), crate::marks::Choice { keep: false, at: 1, size: None })]);
         assert_eq!(crate::shots::to_move(&sec, "00000001:S/Pics #2", &review, None).0.len(), 1);
         let again = scan_under(&cf, ds, &sec, &["Pics #2".to_string()], &kinds, None, 4 * 3600, &|_| {}).unwrap();
         assert_eq!(shape(&again.works), shape(&sec.works));

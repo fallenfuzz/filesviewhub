@@ -19,7 +19,7 @@ const notes = {
   [items[5].path]: { copy: 'elsewhere' }, [items[6].path]: { junk: 'screenshot' },
 }
 // Every photo has a choice: the Best one kept, the rest Not needed.
-const marks = { v: 2, marks: {}, ticks: {}, review: Object.fromEntries(items.map((i, k) => [r.photoKey(i, w), { keep: k === 0, at: 1, size: i.size }])) }
+const marks = { v: 3, works: {}, review: Object.fromEntries(items.map((i, k) => [r.photoKey(i, w), { keep: k === 0, at: 1, size: i.size }])) }
 
 test('every photo has a choice, so none waits', () => {
   assert.equal(r.toReview([w], notes, marks), 0)
@@ -41,7 +41,7 @@ test('the suggested photos wait again; the Best one, Junk and a photo with no su
 })
 
 test('a lone photo that looks like a screenshot does not wait and is no step of Review', () => {
-  const none = { v: 2, marks: {}, ticks: {}, review: {} }
+  const none = { v: 3, works: {}, review: {} }
   const lone = { ...w, items: [items[6], items[7]] }
   assert.equal(r.toReview([lone], notes, none), 0)
   assert.equal(r.reviewState([lone], notes, none), null)
@@ -50,7 +50,7 @@ test('a lone photo that looks like a screenshot does not wait and is no step of 
 
 test('a lone Junk photo set aside before stays set aside, with nothing to review', () => {
   const lone = { ...w, items: [items[6], items[7]] }
-  const aside = { v: 2, marks: {}, ticks: {}, review: { [r.photoKey(items[6], lone)]: { keep: false, at: 1, size: items[6].size } } }
+  const aside = { v: 3, works: {}, review: { [r.photoKey(items[6], lone)]: { keep: false, at: 1, size: items[6].size } } }
   assert.equal(r.asideIn([lone], aside), 1)
   assert.equal(r.toReview([lone], notes, aside), 0)
   assert.equal(r.reviewState([lone], notes, aside), null)
@@ -60,7 +60,7 @@ test('a lone Junk photo set aside before stays set aside, with nothing to review
 })
 
 test('a screenshot in a set of Similar shots or Copies still waits with its set', () => {
-  const none = { v: 2, marks: {}, ticks: {}, review: {} }
+  const none = { v: 3, works: {}, review: {} }
   const shots = { ...notes, [items[1].path]: { set: 's', junk: 'screenshot' }, [items[5].path]: { copy: 'elsewhere', junk: 'screenshot' } }
   const waits = items.filter(i => r.waiting(i, w, shots, none)).map(i => i.name)
   assert.deepEqual(waits, ['extra1.jpg', 'extra2.jpg', 'call1.jpg', 'call2.jpg', 'copy.jpg'])
@@ -74,7 +74,7 @@ test('another file at the same path (another size) has no choice to forget', () 
 })
 
 test('opened from a photo, Review opens at its set and goes on through the sets that wait', () => {
-  const none = { v: 2, marks: {}, ticks: {}, review: {} }
+  const none = { v: 3, works: {}, review: {} }
   const names = s => s.items.map(i => i.name).join(',')
   // From the your-call set: the steps that wait, at that set; Back reaches the one before.
   const from = r.stepsAt([w], notes, none, undefined, items[3])
@@ -91,7 +91,7 @@ test('opened from a photo, Review opens at its set and goes on through the sets 
 test('a set already chosen opens with its choices, among the sets that still wait', () => {
   const k = i => r.photoKey(i, w)
   // The first set chosen, the rest waiting.
-  const some = { v: 2, marks: {}, ticks: {}, review: { [k(items[0])]: { keep: true, at: 1, size: 10 }, [k(items[1])]: { keep: false, at: 1, size: 10 }, [k(items[2])]: { keep: false, at: 1, size: 10 } } }
+  const some = { v: 3, works: {}, review: { [k(items[0])]: { keep: true, at: 1, size: 10 }, [k(items[1])]: { keep: false, at: 1, size: 10 }, [k(items[2])]: { keep: false, at: 1, size: 10 } } }
   const from = r.stepsAt([w], notes, some, undefined, items[1])
   assert.equal(from.steps.length, 3)
   assert.equal(from.at, 0)
@@ -105,13 +105,13 @@ test('a set already chosen opens with its choices, among the sets that still wai
 })
 
 test('a photo in no set gives no step to open at', () => {
-  const none = { v: 2, marks: {}, ticks: {}, review: {} }
+  const none = { v: 3, works: {}, review: {} }
   for (const i of [items[6], items[7]]) assert.equal(r.inReview(i, w, notes, none), false, i.name)
   assert.equal(r.stepsAt([w], notes, none, undefined, items[7]).here, false)
 })
 
 test('a kind left out by `only` keeps the photo\'s set out too', () => {
-  const none = { v: 2, marks: {}, ticks: {}, review: {} }
+  const none = { v: 3, works: {}, review: {} }
   const from = r.stepsAt([w], notes, none, i => i.name !== 'copy.jpg', items[3])
   assert.deepEqual(from.steps.map(s => s.kind), ['similar', 'similar'])
   assert.equal(from.at, 1)
@@ -129,7 +129,7 @@ test('the pick of a your-call set, its choice forgotten, stays beside the choice
   assert.equal(r.waiting(items[3], w, picked, forgot), false)
   assert.deepEqual([...r.keptIn(step, picked, forgot)], ['call1.jpg'].map(n => items.find(i => i.name === n).path))
   // With no choice made in the set, a your-call set keeps the app's pick, never nothing.
-  const none = { v: 2, marks: {}, ticks: {}, review: {} }
+  const none = { v: 3, works: {}, review: {} }
   assert.deepEqual([...r.keptIn(step, picked, none)], [items[3].path])
   // An extra Similar shot forgotten waits again and shows Not needed.
   const sim = r.stepsOf(w, notes, marks, true)[0]
@@ -151,7 +151,7 @@ test('how much sharper the Best one is reads as a percent, then as times, up to 
 })
 
 // no set opens with nothing kept, Enter never sets a set aside, the same facts in every set.
-const none = { v: 2, marks: {}, ticks: {}, review: {} }
+const none = { v: 3, works: {}, review: {} }
 
 test('a your-call set starts with one kept: the sharpest, or the first when equal', () => {
   const call = (a, b) => ({ ...notes, [items[3].path]: { set: 'c', call: true, detail: a }, [items[4].path]: { set: 'c', call: true, detail: b } })

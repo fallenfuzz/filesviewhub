@@ -66,7 +66,7 @@ Linux ships as an AppImage.
   one, the Junk label (`decisions/2026/10/21/junk-alone-never-waits-for-review.md`) and the move
   scripts; `moves.rs` Review's move and its Undo
   (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`); `store.rs` data
-  files; `stored.rs` their versions, the open step and bringing an older copy's data;
+  files; `marks.rs` Marks and their store; `stored.rs` their versions, the open step and bringing an older copy's data;
   `packed.rs` the catalog file's compact form (version 3) and the parts of its Works and
   unlisted files the page is sent; `queue.rs` the Job
   queue; `thumbs.rs` thumbnails; `details.rs` lengths and
@@ -77,11 +77,11 @@ Linux ships as an AppImage.
   setup and the early logger; `keeper.rs` the
   catalog, the settings and every change to the catalog; `lib.rs` commands.
 - `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the
-  catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); Section changes and their Undo in `lib/changes.ts`; the view levels of each kind and the views built in `lib/views.ts`; the
+  catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); Section changes and their Undo in `lib/changes.ts`; each kind's view levels and views in `lib/views.ts`; the
   cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
   views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
-  folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts`; Work progress, the only reader of
-  the Marks' shape, in `lib/progress.ts`; their made-up samples in
+  folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts`; the Marks' shape and Work
+  progress in `lib/progress.ts`; their made-up samples in
   `lib/Sample.svelte`; menu items built in `lib/Library.svelte` (Photos' years, months and Events
   too, handed to `lib/Photos.svelte`); Review is `lib/Review.svelte`, in its own window
   `lib/ReviewWindow.svelte` (`decisions/2026/10/27/review-has-its-own-window.md`); Choose a cover…

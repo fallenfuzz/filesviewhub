@@ -4,6 +4,7 @@ mod details;
 mod drives;
 mod keeper;
 mod logs;
+mod marks;
 mod moves;
 mod packed;
 mod pdf;
@@ -25,7 +26,8 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use store::{CheckedFolder, Kind, Marks, Settings};
+use marks::{Marks, Record};
+use store::{CheckedFolder, Kind, Settings};
 use thumbs::Thumbs;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -54,7 +56,7 @@ struct AppState {
     /// it can wait for its save, about 1 s, so it runs off the main thread,
     /// `#[tauri::command(async)]`, and the window never waits.
     keeper: Arc<keeper::Keeper>,
-    marks: Mutex<Marks>,
+    marks: marks::MarksStore,
     /// Section settings' previews: a preview started before the last `stop_preview` ends early.
     preview_gen: std::sync::atomic::AtomicU64,
     thumbs: Arc<Thumbs>,
@@ -374,7 +376,7 @@ async fn preview_kind(app: AppHandle, id: String, kind: Option<Kind>, show: usiz
     let started = state.preview_gen.load(std::sync::atomic::Ordering::SeqCst);
     let sec = state.keeper.with_catalog(|c, _| c.sections.iter().find(|s| s.id == id).cloned()).ok_or("no such Section")?;
     let (gap, kinds) = preview_settings(&state, &id)?;
-    let marks = state.marks.lock().unwrap().clone();
+    let marks = state.marks.get();
     let cache = state.thumbs.dir();
     let app2 = app.clone();
     let (kind, works, set_aside, exact) = tauri::async_runtime::spawn_blocking(move || {
@@ -412,15 +414,17 @@ fn marks_moved(sec: &scan::Section, works: &[scan::Work], marks: &Marks) -> (usi
         return (0, 0);
     }
     let now: HashSet<&str> = sec.works.iter().map(|w| w.id.as_str()).collect();
-    let back = works.iter().filter(|w| !now.contains(w.id.as_str()) && (marks.marks.contains_key(&w.id) || marks.ticks.contains_key(&w.id))).count();
+    // The orphan rule: a Work record holding a field that keeps it (`Record::orphan`).
+    let kept = |id: &str| marks.works.get(id).is_some_and(|r| r.orphan());
+    let back = works.iter().filter(|w| !now.contains(w.id.as_str()) && kept(&w.id)).count();
     let keys: HashMap<&str, HashSet<&str>> = works.iter().map(|w| (w.id.as_str(), w.items.iter().map(|i| if i.key.is_empty() { i.rel.as_str() } else { i.key.as_str() }).collect())).collect();
     let aside = sec
         .works
         .iter()
-        .filter(|w| marks.marks.contains_key(&w.id) || marks.ticks.contains_key(&w.id))
+        .filter(|w| kept(&w.id))
         .filter(|w| match keys.get(w.id.as_str()) {
             None => true,
-            Some(k) => marks.ticks.get(&w.id).is_some_and(|t| t.keys().any(|x| !k.contains(x.as_str()))),
+            Some(k) => marks.works.get(&w.id).is_some_and(|r| r.ticks.keys().any(|x| !k.contains(x.as_str()))),
         })
         .count();
     (aside, back)
@@ -453,7 +457,7 @@ async fn preview_folder(app: AppHandle, id: String, rel: String, kind: Option<Ki
             None => kinds.remove(&r.to_lowercase()),
         };
     }
-    let marks = state.marks.lock().unwrap().clone();
+    let marks = state.marks.get();
     let cache = state.thumbs.dir();
     let app2 = app.clone();
     // Their Works, and their Events when one is a Photos folder or, in a Photos Section, its own
@@ -699,13 +703,8 @@ fn photo_sort(state: State<AppState>) -> shots::Sorting {
 /// Keeps or sets aside Photos in Review, as (key, file size): the Section id, `/`, the path in it.
 #[tauri::command]
 fn set_review(state: State<AppState>, photos: Vec<(String, u64)>, keep: bool) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
     let at = store::now();
-    for (k, size) in photos {
-        m.review.insert(k, store::Choice { keep, at, size: Some(size) });
-    }
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| m.review.extend(photos.into_iter().map(|(k, size)| (k, marks::Choice { keep, at, size: Some(size) }))))
 }
 
 /// Opens Review in its own window, or shows the one open with what is asked now. Async, as
@@ -745,24 +744,22 @@ fn review_request(state: State<AppState>) -> Option<serde_json::Value> {
 /// Forgets Review choices, so their Photos wait for Review again.
 #[tauri::command]
 fn forget_review(state: State<AppState>, keys: Vec<String>) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    m.forget_review(&keys);
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| {
+        m.forget_review(&keys);
+    })
 }
 
 /// Puts Review choices back as they were, date and size too: Undo of Review again. A choice made
 /// since stays.
 #[tauri::command]
-fn restore_review(state: State<AppState>, choices: HashMap<String, store::Choice>) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    for (k, c) in choices {
-        if m.review.get(&k).is_none_or(|now| now.at < c.at) {
-            m.review.insert(k, c);
+fn restore_review(state: State<AppState>, choices: HashMap<String, marks::Choice>) -> Result<Marks, String> {
+    state.marks.change(|m| {
+        for (k, c) in choices {
+            if m.review.get(&k).is_none_or(|now| now.at < c.at) {
+                m.review.insert(k, c);
+            }
         }
-    }
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    })
 }
 
 /// Forgets the Review choice of each photo an Undo put back (`moves::put_back`, read before the
@@ -820,8 +817,7 @@ fn set_aside_of(state: &AppState, id: &str, only: Option<&HashSet<String>>) -> R
     let cf = folders.iter().find(|f| f.id() == sec.id).cloned().ok_or("no such Section")?;
     let drive = drives::list().into_iter().find(|d| d.serial == cf.serial).filter(|_| sec.online);
     let Some(d) = drive else { return Err("This Section's drive is not connected. Connect it and read the folders again first.".into()) };
-    let marks = state.marks.lock().unwrap();
-    let (photos, n) = shots::to_move(sec, id, &marks.review, only);
+    let (photos, n) = state.marks.read(|m| shots::to_move(sec, id, &m.review, only));
     let root = store::under(id, &sec.id).unwrap_or_default().split('/').filter(|x| !x.is_empty()).fold(drives::join_on_drive(&d, &cf.rel), |p, x| p.join(x));
     Ok((root, photos, n))
 }
@@ -955,11 +951,8 @@ async fn undo_move(app: AppHandle, move_id: u64) -> Result<moves::Outcome, Strin
     .map_err(err)??;
     let back = moves::put_back(&moves::journal_file());
     let state = app.state::<AppState>();
-    let mut m = state.marks.lock().unwrap();
     // The photos are back by now; a choice not saved is forgotten again on the next start.
-    if forget_put_back(&mut m, &back) > 0 && let Err(e) = store::save(&store::marks_file(), &*m) {
-        log::warn!("could not save the marks after Undo: {e}");
-    }
+    state.marks.change_quietly("Undo", |m| forget_put_back(m, &back) > 0);
     Ok(out)
 }
 
@@ -974,71 +967,49 @@ fn set_photo_gap(state: State<AppState>, hours: u32) -> Result<Settings, String>
 
 #[tauri::command]
 fn marks(state: State<AppState>) -> Marks {
-    state.marks.lock().unwrap().clone()
+    state.marks.get()
 }
 
 /// Sets or clears a Mark. Setting the same Mark again keeps its date.
 #[tauri::command]
 fn set_mark(state: State<AppState>, id: String, mark: Option<String>) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    match mark {
+    state.marks.change(|m| match mark {
         Some(v) if v == "next" || v == "done" => {
-            if m.marks.get(&id).map(|x| x.m != v).unwrap_or(true) {
-                m.marks.insert(id, store::Mark { m: v, at: store::now() });
+            if m.mark(&id).is_none_or(|x| x.m != v) {
+                m.put_mark(&id, Some(marks::Mark { m: v, at: store::now() }));
             }
         }
-        _ => {
-            m.marks.remove(&id);
-        }
-    }
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+        _ => m.put_mark(&id, None),
+    })
 }
 
 /// Puts many Marks at once, each as given with its date, or none: a Mark on several cards and
 /// its Undo, saved once.
 #[tauri::command(async)]
-fn put_marks(state: State<AppState>, marks: HashMap<String, Option<store::Mark>>) -> Result<Marks, String> {
+fn put_marks(state: State<AppState>, marks: HashMap<String, Option<marks::Mark>>) -> Result<Marks, String> {
     if let Some(x) = marks.values().flatten().find(|x| x.m != "next" && x.m != "done") {
         return Err(format!("not a Mark: {}", x.m));
     }
-    let mut m = state.marks.lock().unwrap();
-    for (id, mark) in marks {
-        match mark {
-            Some(x) => { m.marks.insert(id, x); }
-            None => { m.marks.remove(&id); }
-        }
-    }
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| marks.into_iter().for_each(|(id, mark)| m.put_mark(&id, mark)))
 }
 
 /// Ticks or unticks items inside a Work, by their Tick keys (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`). Never changes its Mark.
 #[tauri::command]
 fn set_ticks(state: State<AppState>, id: String, keys: Vec<String>, on: bool) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    m.tick(&id, &keys, on);
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| m.tick(&id, &keys, on))
 }
 
 /// Moves an Orphaned Mark and its Ticks to the Work the person picked (`decisions/2026/09/30/work-id-is-its-path.md`).
 #[tauri::command]
 fn move_mark(state: State<AppState>, from: String, to: String) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    m.carry(&from, &to);
     log::info!("mark moved from {from} to {to}");
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| m.carry(&from, &to))
 }
 
 /// Forgets Orphaned Marks: whole Works, and single Ticks as (Work id, item).
 #[tauri::command]
 fn forget_marks(state: State<AppState>, ids: Vec<String>, items: Vec<(String, String)>) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    m.forget(&ids, &items);
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| m.forget(&ids, &items))
 }
 
 /// The Marks backup: Marks, Ticks and how the window looks (`decisions/2026/10/01/settings-in-one-versioned-store.md`). Its version is the Marks'
@@ -1069,17 +1040,20 @@ fn read_backup(text: &str) -> Result<Backup, String> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut v: serde_json::Value = serde_json::from_str(text).map_err(|_| not_backup())?;
     // An older copy's own `marks.json` from its StoredData is taken as a backup of its Marks.
-    if v.get("kind").is_none() && v.get("marks").is_some_and(|m| m.is_object()) {
+    if v.get("kind").is_none() && ["works", "marks"].iter().any(|k| v.get(k).is_some_and(|m| m.is_object())) {
         v["kind"] = BACKUP_KIND.into();
     }
     if v.get("kind").and_then(|k| k.as_str()) != Some(BACKUP_KIND) {
         return Err(not_backup());
     }
-    let b: Backup = serde_json::from_value(v).map_err(|_| not_backup())?;
-    if b.marks.v > Marks::default().v {
+    // A backup always says its version, as a whole number.
+    let Some(version) = v.get("v").and_then(serde_json::Value::as_u64) else { return Err(not_backup()) };
+    if version > u64::from(marks::VERSION) {
         return Err("This backup was saved by a newer FilesViewHub. Use that version to add it.".into());
     }
-    Ok(b)
+    // A backup of an older version is read as its `marks.json` would be.
+    stored::upgrade_marks(&mut v);
+    serde_json::from_value(v).map_err(|_| not_backup())
 }
 
 /// The path is in one of the checked folders, however either is spelled: `..`, trailing dots, a
@@ -1143,7 +1117,7 @@ async fn export_marks(app: AppHandle) -> Result<Option<BackupFile>, String> {
     if in_checked(&path, &checked_paths(&state)) {
         return Err("Save the backup outside your checked folders: the app never writes into them.".into());
     }
-    let b = backup(state.marks.lock().unwrap().clone(), state.keeper.settings().ui.clone());
+    let b = backup(state.marks.get(), state.keeper.settings().ui.clone());
     store::save(&path, &b)?;
     log::info!("marks saved to {}", path.display());
     keep_backup_dir(&state, &path);
@@ -1176,17 +1150,16 @@ async fn import_marks(app: AppHandle) -> Result<Option<Imported>, String> {
     let b = read_backup(&text)?;
     let state = app.state::<AppState>();
     let (incoming, ui) = (b.marks, b.ui);
-    let mut m = state.marks.lock().unwrap();
-    let all_ticks = |m: &Marks| m.ticks.values().map(|t| t.len()).sum::<usize>();
-    let before = all_ticks(&m);
-    let added = m.merge(incoming);
-    let ticks = all_ticks(&m) - before;
     // A backup made before a move that was undone brings back no choice of the photos put back.
-    drop(m);
+    // Read before the Marks are taken, as it may ask the drives.
     let back = moves::put_back(&moves::journal_file());
-    let mut m = state.marks.lock().unwrap();
-    forget_put_back(&mut m, &back);
-    store::save(&store::marks_file(), &*m)?;
+    let ((added, ticks), m) = state.marks.change_with(|m| {
+        let before = m.tick_count();
+        let added = m.add_backup(incoming);
+        let ticks = m.tick_count() - before;
+        forget_put_back(m, &back);
+        (added, ticks)
+    })?;
     let applied = !ui.is_null();
     if applied {
         // The marks are in by now, so a failure here is only logged.
@@ -1198,36 +1171,29 @@ async fn import_marks(app: AppHandle) -> Result<Option<Imported>, String> {
     }
     log::info!("marks added from {}: {added} marks, {ticks} ticks", path.display());
     keep_backup_dir(&state, &path);
-    Ok(Some(Imported { marks: m.clone(), added, ticks, ui: applied, file: backup_file(&path).file }))
+    Ok(Some(Imported { marks: m, added, ticks, ui: applied, file: backup_file(&path).file }))
 }
 
 /// Notes that Work `id` was opened from the app now, for Home's Recently opened.
 #[tauri::command]
 fn set_opened(state: State<AppState>, id: String) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    m.open(&id, store::now());
-    store::save(&store::marks_file(), &*m)?;
-    Ok(m.clone())
+    state.marks.change(|m| m.open(&id, store::now()))
 }
 
 /// Empties Home's Recently opened: forgets when each Work was opened.
 #[tauri::command]
 fn clear_opened(state: State<AppState>) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    m.opened.clear();
-    store::save(&store::marks_file(), &*m)?;
+    let m = state.marks.change(Marks::clear_opened)?;
     log::info!("recently opened cleared");
-    Ok(m.clone())
+    Ok(m)
 }
 
 /// Clears every Mark, Tick, Review choice and time opened.
 #[tauri::command]
 fn clear_marks(state: State<AppState>) -> Result<Marks, String> {
-    let mut m = state.marks.lock().unwrap();
-    *m = Marks::default();
-    store::save(&store::marks_file(), &*m)?;
+    let m = state.marks.change(|m| *m = Marks::default())?;
     log::info!("all marks cleared");
-    Ok(m.clone())
+    Ok(m)
 }
 
 /// The program files of `ext` open in; None goes back to the system's own (`decisions/2026/10/05/filesviewhub-is-a-tauri-app-shipped-portable.md`).
@@ -1858,7 +1824,7 @@ fn may_bring(state: &AppState) -> Result<(), String> {
     if BRINGING.load(std::sync::atomic::Ordering::SeqCst) {
         return Err("Your data is being copied already.".into());
     }
-    if state.keeper.settings().folders.is_empty() && state.marks.lock().unwrap().is_empty() && stored::empty(&store::data_dir()) {
+    if state.keeper.settings().folders.is_empty() && state.marks.read(Marks::is_empty) && stored::empty(&store::data_dir()) {
         Ok(())
     } else {
         Err("This copy has folders or marks of its own already. To add marks from an older copy, use Add from a backup in Settings, Marks.".into())
@@ -1968,7 +1934,7 @@ pub fn run() {
     let workers = AppWorkers { thumbs: made.clone(), details: lengths.clone(), shots: sorting.clone() };
     let state = AppState {
         keeper: Arc::new(keeper::Keeper::new(store::data_dir(), saved, cat, Box::new(drives::list), Box::new(workers))),
-        marks: Mutex::new(kept),
+        marks: marks::MarksStore::new(kept),
         preview_gen: Default::default(),
         details: lengths,
         shots: sorting,
@@ -2058,12 +2024,13 @@ pub fn run() {
             {
                 let back = moves::put_back(&moves::journal_file());
                 let state = app.state::<AppState>();
-                let mut m = state.marks.lock().unwrap();
-                let n = forget_put_back(&mut m, &back);
-                if n > 0 {
-                    log::info!("{n} photos put back by Undo wait for Review again");
-                    let _ = store::save(&store::marks_file(), &*m);
-                }
+                state.marks.change_quietly("Undo in an earlier version", |m| {
+                    let n = forget_put_back(m, &back);
+                    if n > 0 {
+                        log::info!("{n} photos put back by Undo wait for Review again");
+                    }
+                    n > 0
+                });
             }
             // The window is made here so its web view keeps its files in StoredData too (`decisions/2026/10/07/app-data-in-storeddata-next-to-the-app.md`).
             let config = app.config().app.windows[0].clone();
@@ -2183,7 +2150,7 @@ mod tests {
             let t = md.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
             moves::Photo { rel: f.into(), size: md.len(), mtime: t, cloud: false, preview: false }
         };
-        let choice = |keep, at| store::Choice { keep, at, size: Some(5) };
+        let choice = |keep, at| marks::Choice { keep, at, size: Some(5) };
         let before = store::now() - 10;
         let mut m = Marks::default();
         for (k, keep) in [("a.jpg", false), ("b.jpg", false), ("c.jpg", true), ("other.jpg", false)] {
@@ -2218,8 +2185,8 @@ mod tests {
         let data = temp("forget");
         let file = data.join("marks.json");
         let mut m = Marks::default();
-        m.review.insert("0000ABCD:Photos/a.jpg".into(), store::Choice { keep: true, at: 7, size: Some(3) });
-        m.review.insert("0000ABCD:Photos/b.jpg".into(), store::Choice { keep: false, at: 8, size: Some(4) });
+        m.review.insert("0000ABCD:Photos/a.jpg".into(), marks::Choice { keep: true, at: 7, size: Some(3) });
+        m.review.insert("0000ABCD:Photos/b.jpg".into(), marks::Choice { keep: false, at: 8, size: Some(4) });
         let gone = m.forget_review(&["0000ABCD:Photos/a.jpg".into(), "0000ABCD:Photos/none.jpg".into()]);
         assert_eq!(gone.len(), 1);
         store::save(&file, &m).unwrap();
@@ -2236,9 +2203,9 @@ mod tests {
     #[test]
     fn a_saved_backup_reads_back() {
         let mut marks = Marks::default();
-        marks.marks.insert("0A1B2C3D:Books/Опасный пациент".into(), store::Mark { m: "done".into(), at: 1_791_000_000 });
-        marks.ticks.entry("0A1B2C3D:Courses/Python/".into()).or_default().insert("01 Intro".into(), 1_791_000_100);
-        marks.review.insert("0A1B2C3D:Camera/IMG_0001.jpg".into(), store::Choice { keep: false, at: 1_791_000_200, size: Some(12) });
+        marks.works.entry("0A1B2C3D:Books/Опасный пациент".into()).or_default().mark = Some(marks::Mark { m: "done".into(), at: 1_791_000_000 });
+        marks.works.entry("0A1B2C3D:Courses/Python/".into()).or_default().ticks.insert("01 Intro".into(), 1_791_000_100);
+        marks.review.insert("0A1B2C3D:Camera/IMG_0001.jpg".into(), marks::Choice { keep: false, at: 1_791_000_200, size: Some(12) });
         let ui = serde_json::json!({ "size": "large" });
         let text = serde_json::to_string(&backup(marks.clone(), ui.clone())).unwrap();
         let b = read_backup(&text).expect("the app reads the backup it saved");
@@ -2252,21 +2219,21 @@ mod tests {
         // What the app wrote before the fix: the Backup's own `v` and the Marks' `v`.
         let text = r#"{"kind":"filesviewhub-marks","v":1,"v":2,"marks":{"0A1B2C3D:Books/Dune":{"m":"next","at":5}},"ticks":{},"review":{},"ui":{"size":"compact"}}"#;
         let b = read_backup(text).expect("a backup saved before the fix reads");
-        assert_eq!(b.marks.marks["0A1B2C3D:Books/Dune"].m, "next");
+        assert_eq!(b.marks.mark("0A1B2C3D:Books/Dune").unwrap().m, "next");
         assert_eq!(b.ui, serde_json::json!({ "size": "compact" }));
     }
 
     #[test]
     fn a_backup_with_no_review_or_settings_reads() {
         let b = read_backup(r#"{"kind":"filesviewhub-marks","v":2,"marks":{}}"#).unwrap();
-        assert!(b.marks.review.is_empty() && b.marks.ticks.is_empty());
+        assert!(b.marks.review.is_empty() && b.marks.tick_count() == 0);
         assert!(b.ui.is_null(), "no settings in the backup: the current ones stay");
         assert!(read_backup(r#"{"kind":"filesviewhub-marks","v":2,"marks":{},"ui":null}"#).unwrap().ui.is_null());
     }
 
     #[test]
     fn a_backup_from_a_newer_app_is_refused() {
-        let err = read_backup(r#"{"kind":"filesviewhub-marks","v":3,"marks":{"0A1B2C3D:Books/Dune":{"m":"done","at":5}}}"#).err();
+        let err = read_backup(r#"{"kind":"filesviewhub-marks","v":4,"works":{"0A1B2C3D:Books/Dune":{"m":"done","at":5}}}"#).err();
         assert_eq!(err.as_deref(), Some("This backup was saved by a newer FilesViewHub. Use that version to add it."));
         assert!(read_backup(r#"{"kind":"filesviewhub-marks","v":1,"marks":{}}"#).is_ok(), "an older backup still reads");
     }

@@ -7,8 +7,17 @@ import { runnerImport } from 'vite'
 
 const { module: a } = await runnerImport(fileURLToPath(new URL('../src/lib/progress.ts', import.meta.url)))
 
+// Marks of version 3 from the maps of version 2: one record per Work.
+const v3 = (marks = {}, ticks = {}, opened = {}) => {
+  const works = {}
+  const at = id => (works[id] ??= {})
+  for (const [id, m] of Object.entries(marks)) at(id).mark = m
+  for (const [id, t] of Object.entries(ticks)) at(id).ticks = t
+  for (const [id, o] of Object.entries(opened)) at(id).opened = o
+  return { v: 3, works }
+}
 const D = 'AAAA0001:Courses/Guitar/', E = 'BBBB0002:Courses/Guitar/'
-const marks = (m, ticks = {}) => ({ v: 2, marks: m, ticks })
+const marks = (m, ticks = {}) => v3(m, ticks)
 
 test('the card keeps the copy with the newest Mark, else the first', () => {
   assert.equal(a.keptOf([D, E], marks({})), D)
@@ -28,7 +37,7 @@ test('a merged card reads the Ticks of every copy', () => {
 
 test('a card with no copies reads its own Ticks, the same record', () => {
   const m = marks({}, { [D]: { '01': 3 } })
-  assert.equal(a.ticksOf({ id: D }, m), m.ticks[D])
+  assert.equal(a.ticksOf({ id: D }, m), m.works[D].ticks)
   assert.equal(a.ticksOf({ id: E, copies: [D] }, marks({})), undefined)
 })
 

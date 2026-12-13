@@ -152,7 +152,10 @@ test('the orphan count is the same as before', () => {
     marks: { [works[1].id]: { m: 'next', at: 1 }, [`${S1}/gone.pdf`]: { m: 'done', at: 2 }, 'CCCC0003:Off/away.pdf': { m: 'next', at: 3 } },
     ticks: { [works[2].id]: { 'a.txt': 1, 'b.txt': 2 }, [`${S2}/old.pdf`]: { 'a.txt': 1 } },
   }
-  assert.deepEqual(orphansOf(catalog, marks), orphansBefore(catalog, marks))
+  // The same Marks as one record per Work, with a Work only opened, which is no orphan.
+  const records = { v: 3, works: { ...Object.fromEntries(Object.entries(marks.marks).map(([id, m]) => [id, { mark: m }])), [`${S1}/opened.pdf`]: { opened: 4 } } }
+  for (const [id, t] of Object.entries(marks.ticks)) records.works[id] = { ...records.works[id], ticks: t }
+  assert.deepEqual(orphansOf(catalog, records), orphansBefore(catalog, marks))
 })
 
 const dump = process.env.FVH_DUMP

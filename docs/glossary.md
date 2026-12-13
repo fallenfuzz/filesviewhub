@@ -172,6 +172,12 @@ the lesson they belong to. Unlisted files are not Works: they take no Mark or Ti
 screens call them Files not on a card.
 _Avoid_: hidden file, orphan, missing file
 
+**Work record**:
+What the person keeps on one Work in Marks: its Mark, its Ticks and when it was last opened, and
+any later field such as a note. Moving, merging, renaming and forgetting take the whole record. Every
+field but the time opened keeps a gone Work as an Orphaned Mark (`src-tauri/src/marks.rs`).
+_Avoid_: entry, mark record
+
 **Work progress**:
 What a Work's Ticks and Mark add up to: its items done of how many, the next item with no Tick,
 the time of its latest Tick. The cards, the Work's dialog and the In progress list read it from one
@@ -182,7 +188,7 @@ _Avoid_: status, completion
 A Mark or Tick whose Work or item no longer exists in its Section, usually after a rename or move.
 Never matched automatically: the app suggests Works of the same name in the same
 Section, the app also finds Works in that Section by part of a new name, and the person picks one
-to move the Mark and its Ticks to, or re-marks by hand.
+to move its Work record to, or re-marks by hand.
 
 **Keeper**:
 The part of the app's core (`src-tauri/src/keeper.rs`) that holds the catalog and the settings and

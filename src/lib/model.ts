@@ -137,9 +137,12 @@ export interface KindPreview { kind: Kind; total: number; works: Work[]; titles:
 export interface Mark { m: 'next' | 'done'; at: number }
 /** A Review choice on a Photo: kept, or set aside for the move script (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`). */
 export interface Choice { keep: boolean; at: number; size?: number }
-export interface Marks { v: number; marks: Record<string, Mark>; ticks: Record<string, Record<string, number>>; review?: Record<string, Choice>
-  /** When each Work was last opened from the app, by Work id, in seconds. */
-  opened?: Record<string, number> }
+/** What the person keeps on one Work (Work record): its Mark, its Ticks (each ticked item's Tick
+ * key with when it was ticked) and when it was last opened from the app, in seconds. Read it only
+ * through `progress.ts`. */
+export interface WorkMarks { mark?: Mark; ticks?: Record<string, number>; opened?: number }
+/** Marks (`marks.rs`): Work records by Work id, and Review choices by Photo. */
+export interface Marks { v: number; works: Record<string, WorkMarks>; review?: Record<string, Choice> }
 export type Why = 'clip' | 'shake' | 'sharp'
 export type Junk = 'whatsapp' | 'screenshot' | 'dark' | 'blurred'
 /** What Review says about a Photo (shots.rs): its set of Similar shots and whether it is the Best

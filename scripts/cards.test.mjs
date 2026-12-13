@@ -8,6 +8,15 @@ import { runnerImport } from 'vite'
 const { module: c } = await runnerImport(fileURLToPath(new URL('../src/lib/cards.ts', import.meta.url)))
 const { module: p } = await runnerImport(fileURLToPath(new URL('../src/lib/progress.ts', import.meta.url)))
 
+// Marks of version 3 from the maps of version 2: one record per Work.
+const v3 = (marks = {}, ticks = {}, opened = {}) => {
+  const works = {}
+  const at = id => (works[id] ??= {})
+  for (const [id, m] of Object.entries(marks)) at(id).mark = m
+  for (const [id, t] of Object.entries(ticks)) at(id).ticks = t
+  for (const [id, o] of Object.entries(opened)) at(id).opened = o
+  return { v: 3, works }
+}
 const D = 'AAAA0001:Kids', E = 'BBBB0002:Kids', K = 'CCCC0003:Books'
 // A course with `n` lessons: a folder Work that takes Ticks.
 const course = (sec, rel, extra = {}) => ({ id: `${sec}/${rel}/`, title: rel.split('/').at(-1), path: '', folder: rel.split('/').slice(0, -1), is_folder: true,
@@ -15,7 +24,7 @@ const course = (sec, rel, extra = {}) => ({ id: `${sec}/${rel}/`, title: rel.spl
 const file = (sec, rel, extra = {}) => ({ id: `${sec}/${rel}`, title: rel.split('/').at(-1), path: '', folder: rel.split('/').slice(0, -1), is_folder: false,
   items: [{ rel: `${rel}.pdf`, name: `${rel}.pdf`, ext: 'pdf', title: rel }], media: ['Reading'], size: 10, added: 0, cloud: 0, year: null, ...extra })
 const section = (id, works, extra = {}) => ({ id, name: id.split(':')[1], path: '', kind: 'Courses', drive: id.slice(0, 4), online: true, works, ...extra })
-const marks = (m = {}, ticks = {}, opened) => ({ v: 2, marks: m, ticks, ...(opened ? { opened } : {}) })
+const marks = (m = {}, ticks = {}, opened = {}) => v3(m, ticks, opened)
 const none = { medium: '', mark: '', query: '', sticky: new Set(), pinned: new Map() }
 const titles = l => l.map(x => x.w.title)
 

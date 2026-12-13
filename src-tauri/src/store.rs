@@ -2,7 +2,6 @@
 //! Every file here is listed on the "What this app does" screen (`decisions/2026/10/05/nothing-hidden-no-network-by-default.md`).
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// `StoredData` next to the app (`decisions/2026/10/07/app-data-in-storeddata-next-to-the-app.md`): catalog, Marks, settings, the log and by default the
@@ -348,148 +347,6 @@ impl Settings {
     }
 }
 
-/// A Mark: Next or Done, set by hand, with when it was set (seconds since 1970).
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Mark {
-    pub m: String,
-    pub at: u64,
-}
-
-/// A Review choice on one Photo (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`): kept, or set aside for the move script. It holds for
-/// the file of that size only, so a new photo at an old path waits for Review.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
-pub struct Choice {
-    pub keep: bool,
-    pub at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<u64>,
-}
-
-/// Marks by Work id, and Ticks (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`, `decisions/2026/10/01/marks-and-ticks-carry-when-they-were-set.md`): by Work id, each ticked item's Tick key with when
-/// it was set. Review choices by Photo, keyed `{Section id}/{path in the Section}` (`shots.rs`
-/// `set_aside`, `review.ts` `photoKey`). When each Work was last opened from the app, by Work id
-///. Version 1 had no Ticks and reads as version 2 with none.
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Marks {
-    pub v: u32,
-    pub marks: HashMap<String, Mark>,
-    #[serde(default)]
-    pub ticks: HashMap<String, HashMap<String, u64>>,
-    #[serde(default)]
-    pub review: HashMap<String, Choice>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub opened: HashMap<String, u64>,
-}
-
-impl Default for Marks {
-    fn default() -> Self {
-        Marks { v: 2, marks: HashMap::new(), ticks: HashMap::new(), review: HashMap::new(), opened: HashMap::new() }
-    }
-}
-
-impl Marks {
-    /// No Mark, Tick, Review choice or time opened.
-    pub fn is_empty(&self) -> bool {
-        self.marks.is_empty() && self.ticks.is_empty() && self.review.is_empty() && self.opened.is_empty()
-    }
-
-    /// Ticks or unticks items of a Work. Ticking an item already ticked keeps its date.
-    pub fn tick(&mut self, id: &str, keys: &[String], on: bool) {
-        let t = self.ticks.entry(id.to_string()).or_default();
-        for k in keys {
-            if on {
-                t.entry(k.clone()).or_insert_with(now);
-            } else {
-                t.remove(k);
-            }
-        }
-        if t.is_empty() {
-            self.ticks.remove(id);
-        }
-    }
-
-    /// Notes Work `id` opened at `at`: never at or before the last Work opened, so two opened in
-    /// one second keep the order they were opened in.
-    pub fn open(&mut self, id: &str, at: u64) {
-        let last = self.opened.values().max().map_or(0, |t| t + 1);
-        self.opened.insert(id.to_string(), at.max(last));
-    }
-
-    /// Forgets the Review choices of these Photos, so they wait for Review again; returns the
-    /// choices forgotten, for Undo.
-    pub fn forget_review(&mut self, keys: &[String]) -> HashMap<String, Choice> {
-        keys.iter().filter_map(|k| self.review.remove_entry(k)).collect()
-    }
-
-    /// Adds a backup's Marks, Ticks, Review choices and times opened: where both have a Mark for a
-    /// Work, a choice for a Photo or a time opened, the later one stays; a Tick both have keeps the earlier date. Returns
-    /// how many Marks it added or changed.
-    pub fn merge(&mut self, other: Marks) -> usize {
-        let mut added = 0;
-        for (id, m) in other.marks {
-            match self.marks.get(&id) {
-                Some(mine) if mine.at >= m.at => {}
-                _ => {
-                    self.marks.insert(id, m);
-                    added += 1;
-                }
-            }
-        }
-        for (id, t) in other.ticks {
-            let into = self.ticks.entry(id).or_default();
-            for (k, at) in t {
-                let e = into.entry(k).or_insert(at);
-                *e = (*e).min(at);
-            }
-        }
-        for (k, c) in other.review {
-            if self.review.get(&k).is_none_or(|mine| mine.at < c.at) {
-                self.review.insert(k, c);
-            }
-        }
-        for (id, at) in other.opened {
-            let e = self.opened.entry(id).or_insert(at);
-            *e = (*e).max(at);
-        }
-        added
-    }
-
-    /// Moves a Mark, its Ticks and its time opened to another Work, picked by the person (`decisions/2026/09/30/work-id-is-its-path.md`).
-    /// A Mark the other Work has is kept, and so is the date of a Tick it has; the later time opened stays.
-    pub fn carry(&mut self, from: &str, to: &str) {
-        if let Some(m) = self.marks.remove(from) {
-            self.marks.entry(to.to_string()).or_insert(m);
-        }
-        if let Some(t) = self.ticks.remove(from) {
-            let into = self.ticks.entry(to.to_string()).or_default();
-            for (k, at) in t {
-                into.entry(k).or_insert(at);
-            }
-        }
-        if let Some(at) = self.opened.remove(from) {
-            let e = self.opened.entry(to.to_string()).or_insert(at);
-            *e = (*e).max(at);
-        }
-    }
-
-    /// Forgets Works' Marks, Ticks and times opened, and single Ticks as (Work id, item).
-    pub fn forget(&mut self, ids: &[String], items: &[(String, String)]) {
-        for id in ids {
-            self.marks.remove(id);
-            self.ticks.remove(id);
-            self.opened.remove(id);
-        }
-        for (id, k) in items {
-            if let Some(t) = self.ticks.get_mut(id) {
-                t.remove(k);
-                if t.is_empty() {
-                    self.ticks.remove(id);
-                }
-            }
-        }
-    }
-}
-
 /// The start of every key inside checked folder or folder `id`: `{id}/`, or for a whole drive's
 /// Section (id `{serial}:`) the id alone, so a key is always its Drive and its path on it
 /// (`decisions/2026/10/05/checked-folders-on-any-drive.md`) and a Work keeps its id whether its drive or a folder on it is ticked.
@@ -581,13 +438,6 @@ impl Settings {
             }
         }
         n + rekey_map(&mut self.folder_kinds, drives) + rekey_map(&mut self.move_to, drives)
-    }
-}
-
-impl Marks {
-    /// Rewrites the Marks, Ticks, Review choices and times opened kept by `{serial}:/path` (`rekey`); how many.
-    pub fn rekey(&mut self, drives: &[String]) -> usize {
-        rekey_map(&mut self.marks, drives) + rekey_map(&mut self.ticks, drives) + rekey_map(&mut self.review, drives) + rekey_map(&mut self.opened, drives)
     }
 }
 
@@ -884,6 +734,7 @@ pub fn folder_size(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::marks::{Choice, Mark, Marks};
 
     /// On Windows a whole path with a name ending in a dot or a space is read through its `\\?\`
     /// form; any other path is kept as it is.
@@ -927,7 +778,7 @@ mod tests {
         std::fs::write(data.join("Cache").join("aside-index.json"), "{not json").unwrap();
         let m: Marks = load_noting(&data.join("aside-marks.json"), &data);
         let _: Marks = load_noting(&data.join("Cache").join("aside-index.json"), &data);
-        assert!(m.marks.is_empty());
+        assert!(m.works.is_empty());
         assert!(data.join("aside-marks.json.damaged").exists() && !data.join("aside-marks.json").exists());
         assert!(data.join("Cache").join("aside-index.json.damaged").exists());
         // Damaged again: the first file set aside stays as it was.
@@ -1122,15 +973,17 @@ mod tests {
         assert_eq!(s.rekey(&d), 0, "once only");
         assert!(s.folder_kinds.contains_key("000000CD:Books/Old") && s.move_to.contains_key("000000AB:Photos"));
         let mut m = Marks::default();
-        let mark = |at| Mark { m: "done".into(), at };
-        m.marks.insert("000000AB:/Books/a".into(), mark(1));
-        m.marks.insert("000000AB:/Books/b".into(), mark(1));
-        m.marks.insert("000000AB:Books/b".into(), mark(2));
+        let mark = |at| Some(Mark { m: "done".into(), at });
+        m.put_mark("000000AB:/Books/a", mark(1));
+        m.put_mark("000000AB:/Books/b", mark(1));
+        m.tick("000000AB:/Books/b", &["x".into()], true);
+        m.put_mark("000000AB:Books/b", mark(2));
         m.review.insert("000000AB:/Photos/x.jpg".into(), Choice { keep: false, at: 1, size: Some(3) });
         assert_eq!(m.rekey(&d), 3);
-        assert_eq!(m.marks.len(), 2);
-        assert_eq!(m.marks["000000AB:Books/b"].at, 2, "the new key's own value stays");
-        assert!(m.marks.contains_key("000000AB:Books/a") && m.review.contains_key("000000AB:Photos/x.jpg"));
+        assert_eq!(m.works.len(), 2);
+        assert_eq!(m.mark("000000AB:Books/b").unwrap().at, 2, "the new key's own value stays");
+        assert!(m.works["000000AB:Books/b"].ticks.contains_key("x"), "and what it had not is carried onto it");
+        assert!(m.mark("000000AB:Books/a").is_some() && m.review.contains_key("000000AB:Photos/x.jpg"));
         assert_eq!(m.rekey(&d), 0, "once only");
     }
 
@@ -1253,88 +1106,5 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["00000001:S", "00000001:S/A", "00000002:S", "00000002:S/B"]);
         assert_eq!(s.folders.iter().find(|f| f.id() == "00000001:S/A").unwrap().unchecked, ["Off"]);
-    }
-
-    #[test]
-    fn a_backup_adds_marks_and_the_later_mark_stays() {
-        let mut m: Marks = serde_json::from_str(r#"{"v":2,"marks":{"a":{"m":"next","at":5},"b":{"m":"done","at":9}},"ticks":{"a":{"x":7}}}"#).unwrap();
-        let b: Marks = serde_json::from_str(r#"{"v":2,"marks":{"a":{"m":"done","at":8},"b":{"m":"next","at":3},"c":{"m":"next","at":1}},"ticks":{"a":{"x":2,"y":4}}}"#).unwrap();
-        m.merge(b);
-        assert_eq!(m.marks["a"].m, "done");
-        assert_eq!(m.marks["b"].m, "done");
-        assert_eq!(m.marks["c"].m, "next");
-        assert_eq!(m.ticks["a"]["x"], 2);
-        assert_eq!(m.ticks["a"]["y"], 4);
-    }
-
-    #[test]
-    fn two_works_opened_in_one_second_keep_their_order() {
-        let mut m = Marks::default();
-        m.open("a", 100);
-        m.open("b", 100);
-        assert!(m.opened["b"] > m.opened["a"]);
-        m.open("a", 500);
-        assert_eq!(m.opened["a"], 500);
-    }
-
-    #[test]
-    fn a_backup_adds_times_opened_and_the_later_one_stays() {
-        let mut m: Marks = serde_json::from_str(r#"{"v":2,"marks":{},"opened":{"a":5,"b":9}}"#).unwrap();
-        let b: Marks = serde_json::from_str(r#"{"v":2,"marks":{},"opened":{"a":8,"b":3,"c":1}}"#).unwrap();
-        m.merge(b);
-        assert_eq!(m.opened, HashMap::from([("a".into(), 8), ("b".into(), 9), ("c".into(), 1)]));
-        m.carry("c", "a");
-        assert_eq!(m.opened, HashMap::from([("a".into(), 8), ("b".into(), 9)]));
-        m.forget(&["b".into()], &[]);
-        assert_eq!(m.opened, HashMap::from([("a".into(), 8)]));
-        // A file with none opened stays as it was written in an earlier version.
-        assert!(!serde_json::to_string(&Marks::default()).unwrap().contains("opened"));
-    }
-
-    #[test]
-    fn a_backup_adds_review_choices_and_the_later_one_stays() {
-        let mut m: Marks = serde_json::from_str(r#"{"v":2,"marks":{},"review":{"a":{"keep":true,"at":5},"b":{"keep":false,"at":9}}}"#).unwrap();
-        let b: Marks = serde_json::from_str(r#"{"v":2,"marks":{},"review":{"a":{"keep":false,"at":8},"b":{"keep":true,"at":3},"c":{"keep":false,"at":1}}}"#).unwrap();
-        m.merge(b);
-        assert!(!m.review["a"].keep && !m.review["b"].keep && !m.review["c"].keep);
-    }
-
-    #[test]
-    fn version_1_reads_with_no_ticks() {
-        let m: Marks = serde_json::from_str(r#"{"v":1,"marks":{"a":{"m":"done","at":5}}}"#).unwrap();
-        assert_eq!(m.marks["a"].at, 5);
-        assert!(m.ticks.is_empty());
-    }
-
-    #[test]
-    fn ticking_again_keeps_the_date() {
-        let mut m = Marks::default();
-        m.ticks.insert("w".into(), HashMap::from([("1.mp4".into(), 7)]));
-        m.tick("w", &["1.mp4".into(), "2.mp4".into()], true);
-        assert_eq!(m.ticks["w"]["1.mp4"], 7);
-        assert_eq!(m.ticks["w"].len(), 2);
-        m.tick("w", &["1.mp4".into(), "2.mp4".into()], false);
-        assert!(!m.ticks.contains_key("w"));
-    }
-
-    #[test]
-    fn carrying_keeps_what_the_other_work_has() {
-        let mut m = Marks::default();
-        m.marks.insert("old".into(), Mark { m: "done".into(), at: 1 });
-        m.ticks.insert("old".into(), HashMap::from([("a".into(), 1), ("b".into(), 1)]));
-        m.ticks.insert("new".into(), HashMap::from([("a".into(), 9)]));
-        m.carry("old", "new");
-        assert_eq!(m.marks["new"].m, "done");
-        assert_eq!(m.ticks["new"]["a"], 9);
-        assert_eq!(m.ticks["new"]["b"], 1);
-        assert!(!m.marks.contains_key("old") && !m.ticks.contains_key("old"));
-    }
-
-    #[test]
-    fn forgetting_one_tick_drops_an_empty_work() {
-        let mut m = Marks::default();
-        m.ticks.insert("w".into(), HashMap::from([("a".into(), 1)]));
-        m.forget(&[], &[("w".into(), "a".into())]);
-        assert!(m.ticks.is_empty());
     }
 }

@@ -602,7 +602,7 @@ impl Shots {
 /// The photos set aside in Review in a Photos Section, or in one of its Photos folders, by the
 /// id its Events start with (`place`, `decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). Their paths are inside that folder. A choice
 /// made for another file of another size at the same path does not count.
-pub fn set_aside<'a>(sec: &'a Section, place: &str, review: &HashMap<String, crate::store::Choice>) -> Vec<&'a Item> {
+pub fn set_aside<'a>(sec: &'a Section, place: &str, review: &HashMap<String, crate::marks::Choice>) -> Vec<&'a Item> {
     sec.works
         .iter()
         .filter(|w| w.event && crate::scan::place_of(w) == place)
@@ -614,7 +614,7 @@ pub fn set_aside<'a>(sec: &'a Section, place: &str, review: &HashMap<String, cra
 /// What Review's move takes from a Photos Section or Photos folder: the photos set aside (only
 /// those whose path is in `only`, when given: the ones ticked in Move), then the Insta360 previews
 /// that go with them, and how many previews. Paths are inside that folder.
-pub fn to_move(sec: &Section, place: &str, review: &HashMap<String, crate::store::Choice>, only: Option<&std::collections::HashSet<String>>) -> (Vec<crate::moves::Photo>, usize) {
+pub fn to_move(sec: &Section, place: &str, review: &HashMap<String, crate::marks::Choice>, only: Option<&std::collections::HashSet<String>>) -> (Vec<crate::moves::Photo>, usize) {
     use crate::moves::Photo;
     let all = set_aside(sec, place, review);
     let items: Vec<&Item> = all.iter().copied().filter(|i| only.is_none_or(|o| o.contains(&i.rel))).collect();
@@ -977,7 +977,7 @@ mod tests {
         assert_eq!(out.get("D/Phone/Sub/far.jpg").and_then(|n| n.copy.as_deref()), Some("D/Phone/a.jpg"), "a Copy inside one Photos folder: {out:?}");
         assert!(out.get("D/Old/Camera/a.jpg").is_none_or(|n| n.copy.is_none() && n.set.is_none()), "nothing across Photos folders: {out:?}");
         assert!(!out.contains_key("D/Books/x.jpg"), "a Work that is no Event is not reviewed");
-        let c = crate::store::Choice { keep: false, at: 1, size: None };
+        let c = crate::marks::Choice { keep: false, at: 1, size: None };
         let review = HashMap::from([("S/Phone/Sub/far.jpg".to_string(), c), ("S/Old/Camera/a.jpg".to_string(), c)]);
         assert_eq!(set_aside(&sec, "S/Phone", &review).iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["D/Phone/Sub/far.jpg"]);
         assert_eq!(to_move(&sec, "S/Old/Camera", &review, None).0.iter().map(|p| p.rel.as_str()).collect::<Vec<_>>(), ["a.jpg"], "paths inside its own folder");
@@ -989,7 +989,7 @@ mod tests {
             gone: false, works: vec![], files: 0, scanned_at: 0, unlisted: vec![], empty: vec![], whole_tree: false, split_from: None, links: vec![] };
         sec.works.push(crate::scan::Work { id: "S#a".into(), title: String::new(), path: String::new(), folder: vec![], is_folder: true,
             items: vec![item("a.jpg", 0), item("b.jpg", 1)], media: vec![], size: 0, added: 0, cloud: 0, year: None, taken: None, event: true, day_only: false });
-        let c = |keep, size| crate::store::Choice { keep, at: 1, size };
+        let c = |keep, size| crate::marks::Choice { keep, at: 1, size };
         let review = HashMap::from([("S/a.jpg".to_string(), c(false, Some(1))), ("S/b.jpg".to_string(), c(false, Some(7)))]);
         assert_eq!(set_aside(&sec, "S", &review).iter().map(|i| i.rel.as_str()).collect::<Vec<_>>(), ["a.jpg"]);
     }
@@ -1001,7 +1001,7 @@ mod tests {
             gone: false, works: vec![], files: 0, scanned_at: 0, unlisted: vec![], empty: vec![], whole_tree: false, split_from: None, links: vec![] };
         sec.works.push(crate::scan::Work { id: "S#2019/a".into(), title: String::new(), path: String::new(), folder: vec![], is_folder: true,
             items: vec![item("2019/a.jpg", 0), item("2019/b.jpg", 1), item("2021/c.jpg", 2), item("2021/kept.jpg", 3)], media: vec![], size: 0, added: 0, cloud: 0, year: None, taken: None, event: true, day_only: false });
-        let c = crate::store::Choice { keep: false, at: 1, size: None };
+        let c = crate::marks::Choice { keep: false, at: 1, size: None };
         let review = HashMap::from(["S/2019/a.jpg", "S/2019/b.jpg", "S/2021/c.jpg"].map(|k| (k.to_string(), c)));
         let rels = |only: Option<&[&str]>| {
             let only: Option<std::collections::HashSet<String>> = only.map(|o| o.iter().map(|x| x.to_string()).collect());

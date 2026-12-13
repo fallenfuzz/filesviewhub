@@ -1,5 +1,8 @@
 # Earlier records matched to the app as built
 
+Its part on the shape of `marks.json` is superseded on 2026-12-13 by
+`decisions/2026/12/13/marks-keep-one-record-per-work.md`: version 3 keeps one record per Work.
+
 These points replace what `decisions/2026/09/29/folder-shows-own-works-and-one-box-shape.md`, `decisions/2026/09/30/hub-lists-every-file.md`, `decisions/2026/09/30/a-folder-is-a-work-or-a-place-never-both.md`, `decisions/2026/09/30/work-id-is-its-path.md`, `decisions/2026/10/01/settings-in-one-versioned-store.md`, `decisions/2026/10/01/marks-and-ticks-carry-when-they-were-set.md`, `decisions/2026/10/04/photo-ai-is-an-optional-separate-index.md`, `decisions/2026/10/04/sorting-ends-in-a-move-script-never-a-delete.md`, `decisions/2026/10/05/filesviewhub-is-a-tauri-app-shipped-portable.md`, `decisions/2026/10/05/checked-folders-on-any-drive.md` and `decisions/2026/10/05/nothing-hidden-no-network-by-default.md`
 say, where the built app differs.
 
