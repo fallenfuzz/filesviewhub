@@ -56,6 +56,12 @@ export const api = {
   pickFolder: () => invoke<string | null>('pick_folder'),
   setCacheDir: (path: string | null, carry: boolean) => invoke<string>('set_cache_dir', { path, carry }),
   setAside: () => invoke<string[]>('set_aside'),
+  /** Asks for an older copy's folder; its StoredData and the bytes a bring copies, or null when cancelled. */
+  bringPick: () => invoke<{ path: string; bytes: number; programs: string[] } | null>('bring_pick'),
+  /** Copies that data in and restarts the app. */
+  bringData: (path: string) => invoke<void>('bring_data', { path }),
+  /** What a bring finished at this start did, once: where from, and where it was kept if not used. */
+  broughtFrom: () => invoke<{ from: string; unused: string | null } | null>('brought_from'),
   readLog: () => invoke<string>('read_log'),
   readNetworkLog: () => invoke<string>('read_network_log'),
   logEntries: (which: 'app' | 'network') => invoke<LogEntry[]>('log_entries', { which }),

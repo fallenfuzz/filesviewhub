@@ -82,7 +82,9 @@ pub fn store(data: &Path, bytes: &[u8], from: &str) -> Result<Chosen, String> {
     let f = dir.join(&c.file);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = f.with_extension("tmp");
-    std::fs::write(&tmp, &buf).and_then(|_| std::fs::rename(&tmp, &f)).map_err(|e| e.to_string())?;
+    // Flushed before the rename: a chosen picture cannot be made again.
+    std::fs::File::create(&tmp).and_then(|mut t| std::io::Write::write_all(&mut t, &buf).and_then(|_| t.sync_all())).and_then(|_| std::fs::rename(&tmp, &f)).map_err(|e| e.to_string())?;
+    crate::store::sync_dir(&dir);
     Ok(c)
 }
 

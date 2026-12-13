@@ -388,6 +388,11 @@ impl Default for Marks {
 }
 
 impl Marks {
+    /// No Mark, Tick, Review choice or time opened.
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty() && self.ticks.is_empty() && self.review.is_empty() && self.opened.is_empty()
+    }
+
     /// Ticks or unticks items of a Work. Ticking an item already ticked keeps its date.
     pub fn tick(&mut self, id: &str, keys: &[String], on: bool) {
         let t = self.ticks.entry(id.to_string()).or_default();
@@ -632,6 +637,11 @@ pub fn take_set_aside() -> Vec<String> {
     std::mem::take(&mut *SET_ASIDE.lock().unwrap())
 }
 
+/// As `load`, for a file in the data folder `data`.
+pub fn load_in<T: DeserializeOwned + Default>(path: &Path, data: &Path) -> T {
+    load_noting(path, data)
+}
+
 /// As `load`, noting a file set aside that lies in `data` (the cache's lists and a person's backups do not).
 fn load_noting<T: DeserializeOwned + Default>(path: &Path, data: &Path) -> T {
     let Ok(text) = std::fs::read_to_string(path) else { return T::default() };
@@ -651,8 +661,20 @@ fn load_noting<T: DeserializeOwned + Default>(path: &Path, data: &Path) -> T {
     }
 }
 
-/// Writes a JSON file through a temporary file, so a crash mid-write leaves the old one whole.
+/// Writes a JSON file through a temporary file, so a crash mid-write leaves the old one whole,
+/// and flushes it to disk first, so a power cut never leaves an empty one: for the files that
+/// cannot be made again (`decisions/2026/12/13/storeddata-files-are-versioned-and-brought-from-an-older-copy.md`).
 pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    write(path, value, true)
+}
+
+/// As `save`, not flushed: for the catalog and the caches, which are large, saved often and made
+/// again by reading the folders.
+pub fn save_rebuildable<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    write(path, value, false)
+}
+
+fn write<T: Serialize>(path: &Path, value: &T, flush: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -660,9 +682,27 @@ pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     // Written as it is made, so a large catalog is never held as one string first.
     let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp).map_err(|e| e.to_string())?);
     serde_json::to_writer(&mut out, value).map_err(|e| e.to_string())?;
-    std::io::Write::flush(&mut out).map_err(|e| e.to_string())?;
-    drop(out);
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    let file = out.into_inner().map_err(|e| e.to_string())?;
+    if flush {
+        file.sync_all().map_err(|e| e.to_string())?;
+    }
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    if flush && let Some(dir) = path.parent() {
+        sync_dir(dir);
+    }
+    Ok(())
+}
+
+/// Flushes a folder's list of names, so a file made or renamed in it is there after a power cut.
+/// Linux and macOS need it; Windows has no way to open a folder for it, and needs none.
+pub fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// A path as the system finds it: `.` and `..` worked out, trailing dots and spaces dropped as

@@ -998,8 +998,7 @@ mod backup_qa {
             // A Hub backup (`decisions/2026/10/09/the-app-imports-nothing-from-the-hub.md`).
             r#"{"kind":"hub-marks","v":3,"marks":{"x":{"m":"done","at":null}},"ticks":{},"settings":{}}"#,
             r#"{"kind":"hub-marks","v":2,"marks":{}}"#,
-            // No kind, a wrong kind, a kind of the wrong type or case.
-            r#"{"v":2,"marks":{},"ticks":{},"review":{}}"#,
+            // A wrong kind, a kind of the wrong type or case.
             r#"{"kind":"filesviewhub-settings","v":2,"marks":{}}"#,
             r#"{"kind":"FilesViewHub-marks","v":2,"marks":{}}"#,
             r#"{"kind":" filesviewhub-marks","v":2,"marks":{}}"#,
@@ -1022,6 +1021,15 @@ mod backup_qa {
         for t in cases {
             refused(t);
         }
+    }
+
+    /// An older copy's own `marks.json`, which has no kind, is taken as a backup of its Marks.
+    #[test]
+    fn a_storeddata_marks_file_reads_as_a_backup() {
+        let b = read_backup(r#"{"v":2,"marks":{"a":{"m":"next","at":1}},"ticks":{},"review":{}}"#).unwrap();
+        assert_eq!(b.marks.marks.len(), 1);
+        assert!(read_backup(r#"{"v":3,"marks":{}}"#).err().unwrap().contains("newer"));
+        refused(r#"{"v":2,"marks":[]}"#);
     }
 
     #[test]

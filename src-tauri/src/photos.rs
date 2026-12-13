@@ -261,7 +261,7 @@ impl Dates {
     }
 
     pub fn save(&self) {
-        if let (true, Some(f)) = (self.changed, &self.file) && let Err(e) = crate::store::save(f, self) {
+        if let (true, Some(f)) = (self.changed, &self.file) && let Err(e) = crate::store::save_rebuildable(f, self) {
             log::warn!("cannot save photo-dates.json: {e}");
         }
     }

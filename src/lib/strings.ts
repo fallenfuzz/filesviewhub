@@ -185,6 +185,13 @@ export const S = {
   welcome: 'Pick the folders to show',
   welcomeWhat:
     'Tick the folders that hold your courses, books, videos or anything else. Each top-most ticked folder becomes a Section. Untick a folder inside one to leave it out. Nothing is ticked until you tick it, and nothing in these folders is ever changed.',
+  bringAsk: 'Used FilesViewHub before?',
+  bringFrom: 'Bring my data from an older copy…',
+  bringing: 'Copying your data…',
+  bringSure: (path: string, bytes: string, programs: string[]) => `Copy your folders, marks, covers and thumbnails from ${path} (${bytes})?${programs.length ? ` Files will open in the programs picked there: ${programs.join(', ')}.` : ''} The older copy is not changed. Close it first if it is open. FilesViewHub starts again when the copy is done.`,
+  bringGo: 'Copy and start again',
+  brought: (path: string) => `Your data was brought from ${path}. The older copy is as it was.`,
+  broughtUnused: (path: string) => `The data copied from the older copy was not used, as this copy has folders or marks of its own now. It is kept in ${path}; your older copy is as it was.`,
   noSystemDrive: 'This is the system drive: tick folders on it, not all of it.',
   tickDrive: (name: string) => `All of ${name}`,
   foldersOnly: 'Tick folders inside it',

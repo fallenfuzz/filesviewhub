@@ -63,8 +63,14 @@ Apple silicon (M1 and later) and `...-macos-x64.dmg` for an Intel Mac. They need
 
 ### Update, back up, remove
 
-- To update, unzip the new version over the old folder, or replace `FilesViewHub.exe` and the
-  `tools` folder. On a Mac, replace `FilesViewHub.app`. Do not delete the old folder first: `StoredData` holds your marks.
+- To update, unzip the new version over the old folder (in Extract All, pick the old folder),
+  or replace `FilesViewHub.exe` and the `tools` folder. On a Mac, open your `FilesViewHub` folder
+  and replace only `FilesViewHub.app` in it: dragging the whole new folder over the old one and
+  clicking **Replace** deletes `StoredData`, and your marks with it. On Linux, put the new
+  AppImage next to the old one. Do not delete the old folder first: `StoredData` holds your marks.
+- If you unzipped the new version into a new folder, its first screen offers **Bring my data from
+  an older copy…**: pick the old folder, and your folders, marks, covers and thumbnails are copied
+  in. The old folder is not changed.
 - To back up your marks and settings, copy `StoredData`, or save a backup in **Settings**,
   **Marks** (see [Marks and backups](#marks-and-backups)).
 - To remove the app and everything it saved, delete its folder.

@@ -183,7 +183,7 @@ impl Keeper {
     /// older catalog than the app shows. The settings are let go first, so the commands that take
     /// them alone never wait for this save.
     fn save_catalog(&self, c: &MutexGuard<Catalog>) -> Result<(), String> {
-        store::save(&self.file("catalog.json"), &**c)
+        store::save_rebuildable(&self.file("catalog.json"), &**c)
     }
 
     fn save_settings(&self, s: &Settings) -> Result<(), String> {
@@ -310,7 +310,7 @@ impl Keeper {
         // Saved before it is shown, and outside the catalog's lock, so no reader waits for it: while
         // a read runs or waits every other change is refused, so nothing else writes the file. A
         // read that cannot save changes nothing.
-        store::save(&self.file("catalog.json"), &cat)?;
+        store::save_rebuildable(&self.file("catalog.json"), &cat)?;
         // Compared with the catalog this read began with, outside the lock: while a read runs no
         // other change reaches the Works, so that is the catalog it replaces.
         let changed: Vec<bool> = cat.sections.iter()

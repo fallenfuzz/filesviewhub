@@ -66,7 +66,8 @@ Linux ships as an AppImage.
   one, the Junk label (`decisions/2026/10/21/junk-alone-never-waits-for-review.md`) and the move
   scripts; `moves.rs` Review's move and its Undo
   (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`); `store.rs` data
-  files; `packed.rs` the catalog file's compact form (version 3) and the parts of its Works and
+  files; `stored.rs` their versions, the open step and bringing an older copy's data;
+  `packed.rs` the catalog file's compact form (version 3) and the parts of its Works and
   unlisted files the page is sent; `queue.rs` the Job
   queue; `thumbs.rs` thumbnails; `details.rs` lengths and
   page counts; `covers.rs` covers stored inside books and Office files; `pdf.rs` the PDFium child

@@ -13,6 +13,7 @@ mod queue;
 mod scan;
 mod shots;
 mod store;
+mod stored;
 mod thumbs;
 mod tools;
 mod web;
@@ -62,6 +63,8 @@ struct AppState {
     /// What the Review window shows: its events, title, files and the Photo it opens at,
     /// as the main window asked, read by that window when it opens or is asked again.
     review: Mutex<Option<serde_json::Value>>,
+    /// What a bring finished at this start did, until the window asks.
+    brought: Mutex<Option<stored::Brought>>,
     /// Held while the Review window is looked for and made, so two quick requests make one window.
     review_window: Mutex<()>,
 }
@@ -183,6 +186,9 @@ fn unticked_in(c: &str, unchecked: &[String]) -> Vec<String> {
 /// Saves the tree's ticks. A folder already checked keeps its name and kind.
 #[tauri::command]
 fn set_folders(state: State<AppState>, checked: Vec<String>, unchecked: Vec<String>) -> Result<Settings, String> {
+    if BRINGING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Your data is being copied from the older copy; FilesViewHub starts again when it is done.".into());
+    }
     let ds = drives::list();
     let cache = state.thumbs.dir();
     let mut s = state.keeper.settings();
@@ -1061,7 +1067,11 @@ fn read_backup(text: &str) -> Result<Backup, String> {
     // keeps only the last one, the Marks' own.
     // A text editor may have saved the file with a byte order mark, which JSON does not allow.
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let v: serde_json::Value = serde_json::from_str(text).map_err(|_| not_backup())?;
+    let mut v: serde_json::Value = serde_json::from_str(text).map_err(|_| not_backup())?;
+    // An older copy's own `marks.json` from its StoredData is taken as a backup of its Marks.
+    if v.get("kind").is_none() && v.get("marks").is_some_and(|m| m.is_object()) {
+        v["kind"] = BACKUP_KIND.into();
+    }
     if v.get("kind").and_then(|k| k.as_str()) != Some(BACKUP_KIND) {
         return Err(not_backup());
     }
@@ -1621,6 +1631,7 @@ async fn info(app: AppHandle) -> Info {
         ("Those covers' pictures", chosen::pictures_dir(&store::data_dir())),
         ("Thumbnails, file details and photo measures for Review (safe to delete)", state.thumbs.dir()),
         ("The log", store::log_dir()),
+        ("The lock that keeps a second FilesViewHub off this folder while this one runs", store::data_dir().join("app.lock")),
         ("The window's own files (WebView2)", store::webview_dir()),
     ];
     // Thumbnails made in the default place while the chosen cache's drive was away.
@@ -1631,8 +1642,15 @@ async fn info(app: AppHandle) -> Info {
     // A file the app could not read is set aside, never deleted: it may hold marks.
     for dir in [store::data_dir(), state.thumbs.dir()] {
         for e in std::fs::read_dir(dir).into_iter().flatten().filter_map(Result::ok) {
-            if e.file_name().to_string_lossy().ends_with(".damaged") {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".damaged") {
                 places.push(("A file the app could not read, kept as it was (yours to delete)", e.path()));
+            } else if stored::kept_copy(&name) {
+                places.push(("A file as it was before an update changed it, or one a newer FilesViewHub saved (yours to delete)", e.path()));
+            } else if name.starts_with("Brought-not-used-") {
+                places.push(("Data brought from an older copy and not used, as this copy had data of its own (yours to delete)", e.path()));
+            } else if name.starts_with("Replaced-") {
+                places.push(("What this copy held before data was brought from an older copy (yours to delete)", e.path()));
             }
         }
     }
@@ -1821,6 +1839,66 @@ fn read_network_log() -> String {
     std::fs::read_to_string(web::log_file()).unwrap_or_default()
 }
 
+/// The data of an older copy, picked to bring in, and its size.
+#[derive(Serialize)]
+struct BringFrom {
+    path: String,
+    bytes: u64,
+    /// The programs its settings open types in, shown before the copy.
+    programs: Vec<String>,
+}
+
+/// Bringing the data of an older copy is offered only while this one has no checked folder and
+/// no Mark, so nothing of its own is replaced
+/// (`decisions/2026/12/13/storeddata-files-are-versioned-and-brought-from-an-older-copy.md`).
+/// A bring is copying: a second one and saving checked folders wait for the restart.
+static BRINGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn may_bring(state: &AppState) -> Result<(), String> {
+    if BRINGING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Your data is being copied already.".into());
+    }
+    if state.keeper.settings().folders.is_empty() && state.marks.lock().unwrap().is_empty() && stored::empty(&store::data_dir()) {
+        Ok(())
+    } else {
+        Err("This copy has folders or marks of its own already. To add marks from an older copy, use Add from a backup in Settings, Marks.".into())
+    }
+}
+
+/// Asks for the older copy's folder and says how much would be copied; None when cancelled.
+#[tauri::command]
+async fn bring_pick(app: AppHandle) -> Result<Option<BringFrom>, String> {
+    may_bring(&app.state::<AppState>())?;
+    let Some(picked) = app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let src = stored::source(&picked, &store::data_dir())?;
+    Ok(Some(BringFrom { bytes: stored::size(&src), programs: stored::programs(&src), path: src.to_string_lossy().into() }))
+}
+
+/// Copies the older copy's data in and restarts the app, which moves it into place as it starts.
+#[tauri::command]
+async fn bring_data(app: AppHandle, path: String) -> Result<(), String> {
+    may_bring(&app.state::<AppState>())?;
+    let src = stored::source(Path::new(&path), &store::data_dir())?;
+    let own = store::data_dir();
+    if BRINGING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("Your data is being copied already.".into());
+    }
+    let copied = tauri::async_runtime::spawn_blocking(move || stored::bring(&src, &own)).await.map_err(err).and_then(|r| r);
+    if let Err(e) = copied {
+        BRINGING.store(false, std::sync::atomic::Ordering::SeqCst);
+        return Err(e);
+    }
+    log::info!("data copied from {path}; restarting to move it into place");
+    app.request_restart();
+    Ok(())
+}
+
+/// What a bring finished at this start did, once, for the toast.
+#[tauri::command]
+fn brought_from(state: State<AppState>) -> Option<stored::Brought> {
+    state.brought.lock().unwrap().take()
+}
+
 /// The data files set aside as damaged since the last ask, by name, for the toast at start.
 #[tauri::command]
 fn set_aside() -> Vec<String> {
@@ -1870,60 +1948,20 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into()
 }
 
-/// Keys kept inside a whole drive's Section in an earlier version as `{serial}:/path` are rewritten as
-/// `{serial}:path`, the key its files have now, so Marks, Ticks, Review choices, Folder kinds,
-/// move folders and Undo stay with them. Each file changed is saved. Runs before the log starts,
-/// so it says nothing.
-fn old_drive_keys(s: &mut Settings, cat: &mut Catalog, m: &mut Marks) {
-    let drives = s.whole_drives();
-    if drives.is_empty() {
-        return;
-    }
-    if s.rekey(&drives) > 0 {
-        let _ = store::save(&store::settings_file(), &*s);
-    }
-    if m.rekey(&drives) > 0 {
-        let _ = store::save(&store::marks_file(), &*m);
-    }
-    let mut n = 0;
-    let mut fix = |k: &mut String| {
-        if let Some(to) = store::rekey(k, &drives) {
-            *k = to;
-            n += 1;
-        }
-    };
-    for sec in &mut cat.sections {
-        fix(&mut sec.id);
-        sec.split_from.iter_mut().for_each(&mut fix);
-        sec.links.iter_mut().for_each(|l| fix(&mut l.id));
-        sec.works.iter_mut().for_each(|w| fix(&mut w.id));
-    }
-    if n > 0 {
-        let _ = store::save(&store::catalog_file(), &*cat);
-    }
-    moves::rekey(&moves::journal_file(), &drives);
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     logs::EARLY.hold();
     let writable = store::check_data_dir();
-    let mut saved: Settings = store::load(&store::settings_file());
-    let mut cat: Catalog = store::load(&store::catalog_file());
-    // A catalog of an older version is written again in the current form once, only
-    // when that gives every Section back exactly; else it stays in its version, at every later save too.
-    let was = cat.v;
-    let old = (1..packed::VERSION).contains(&was) && !cat.sections.is_empty();
-    match (packed::migrate(&mut cat), old) {
-        (true, true) => match store::save(&store::catalog_file(), &cat) {
-            Ok(()) => log::info!("catalog of version {was} written again as version {}", packed::VERSION),
-            Err(e) => log::warn!("catalog of version {was} could not be written again ({e})"),
-        },
-        (false, true) => log::error!("catalog of version {was} kept as version {was}: the current form would not give it back exactly"),
-        _ => {}
-    }
-    let mut kept = Marks { v: 2, ..store::load(&store::marks_file()) };
-    old_drive_keys(&mut saved, &mut cat, &mut kept);
+    // One open step reads StoredData (`stored.rs`). When it refuses (a file a newer FilesViewHub
+    // wrote, another FilesViewHub running) the app says so below and closes, saving nothing, the
+    // cache indexes too.
+    let opened = writable.as_ref().ok().map(|_| stored::open(&store::data_dir()));
+    let (saved, cat, kept, brought, refused) = match opened {
+        Some(Ok(o)) => (o.settings, o.catalog, o.marks, o.brought, None),
+        Some(Err(r)) => (Settings::default(), Catalog::default(), Marks::default(), None, Some(r)),
+        None => (Settings::default(), Catalog::default(), Marks::default(), None, None),
+    };
+    let quiet = refused.is_some() || writable.is_err();
     let made = Thumbs::new(saved.cache_dir());
     let lengths = details::Details::new(made.clone());
     let sorting = shots::Shots::new(made.clone());
@@ -1937,6 +1975,7 @@ pub fn run() {
         thumbs: made,
         review: Mutex::new(None),
         review_window: Mutex::new(()),
+        brought: Mutex::new(brought),
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -2001,6 +2040,13 @@ pub fn run() {
                     .show(move |_| handle.exit(1));
                 return Ok(());
             }
+            if let Some(r) = &refused {
+                log::error!("{}", r.message());
+                logs::EARLY.release();
+                let handle = app.handle().clone();
+                app.dialog().message(r.message()).title(r.title()).show(move |_| handle.exit(1));
+                return Ok(());
+            }
             log::info!("FilesViewHub {VERSION} (build {BUILD}) started; data in {}", store::data_dir().display());
             logs::EARLY.release();
             // After the start line, so a damaged list and what was taken over show in this session.
@@ -2040,13 +2086,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             drives, folders, settings, picked, set_folders, catalog, catalog_part, catalog_unlisted, scan, drives_away, forget_folder, set_section, rename_section, preview_kind, preview_folder, set_folder, split_folder, put_back, suggest_kinds, set_offered, stop_preview, marks, set_mark, put_marks, set_ticks, move_mark, forget_marks, open, reveal, info,
-            pick_folder, set_cache_dir, set_aside, read_log, set_ui, thumbs, details, export_marks, import_marks, clear_marks, set_opened, clear_opened, set_open_with, pick_program, want_thumbs, rebuild_thumbs, cover_words, find_covers, cover_round, cover_preview, use_web_cover, pick_cover_file, read_cover, keep_cover, has_cover, remove_cover, restore_cover, read_network_log, log_entries, program_list,
+            pick_folder, set_cache_dir, set_aside, bring_pick, bring_data, brought_from, read_log, set_ui, thumbs, details, export_marks, import_marks, clear_marks, set_opened, clear_opened, set_open_with, pick_program, want_thumbs, rebuild_thumbs, cover_words, find_covers, cover_round, cover_preview, use_web_cover, pick_cover_file, read_cover, keep_cover, has_cover, remove_cover, restore_cover, read_network_log, log_entries, program_list,
             notices, open_web, photo_sort, set_review, forget_review, restore_review, save_move_script, set_photo_gap, move_plan, set_move_to, move_set_aside, undo_move, last_move, open_review, review_request
         ])
         .build(tauri::generate_context!())
         .expect("error while running FilesViewHub")
-        .run(|app, e| {
-            if let tauri::RunEvent::Exit = e {
+        .run(move |app, e| {
+            if let tauri::RunEvent::Exit = e && !quiet {
                 app.state::<AppState>().thumbs.save();
                 app.state::<AppState>().details.save();
                 app.state::<AppState>().shots.save();
@@ -2229,7 +2275,7 @@ mod tests {
     fn what_is_not_a_backup_is_refused() {
         let refused = [
             r#"{"kind":"hub-marks","v":3,"marks":{},"ticks":{}}"#,
-            r#"{"v":2,"marks":{}}"#,
+            r#"{"v":2,"marks":[]}"#,
             r#"{"kind":"filesviewhub-marks""#,
             "",
             "[]",

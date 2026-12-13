@@ -118,7 +118,11 @@
       ready = true
       // A data file that could not be read at start is said once, with the way to its line in the log.
       const aside = await api.setAside()
-      if (aside.length) showToast(S.damagedAtStart(aside), undefined, { label: S.seeLog, run: () => (settingsTab = 'log') })
+      // A bring finished at this start is said too, in the same toast (one shows at a time).
+      const brought = await api.broughtFrom()
+      const said = brought ? (brought.unused ? S.broughtUnused(brought.unused) : S.brought(brought.from)) : ''
+      if (aside.length) showToast([said, S.damagedAtStart(aside)].filter(Boolean).join(' '), undefined, { label: S.seeLog, run: () => (settingsTab = 'log') })
+      else if (said) showToast(said)
       if (hasFolders) await rescan()
     })()
     // The read state's "N min ago" moves on with time.
@@ -186,6 +190,22 @@
     // The first new Section opens, so the person sees what was read rather than an empty Next up.
     const first = catalog.sections.find(s => s.works.length) ?? catalog.sections[0]
     if (first) lib?.go({ t: 'section', id: first.id, folder: [] })
+  }
+  // Bringing an older copy's data (`decisions/2026/12/13/storeddata-files-are-versioned-and-brought-from-an-older-copy.md`):
+  // offered while this copy has no folder and no mark; the app restarts once it is copied.
+  const fresh = $derived(!hasFolders && ![marks.marks, marks.ticks, marks.review ?? {}, marks.opened ?? {}].some(m => Object.keys(m).length))
+  let bringing = $state(false)
+  async function bring() {
+    // The whole first screen waits while the copy runs: folders saved meanwhile would stop it being used.
+    bringing = true
+    try {
+      const from = await api.bringPick()
+      if (!from || !(await ask(S.bringSure(from.path, size(from.bytes), from.programs), S.bringGo))) { bringing = false; return }
+      await api.bringData(from.path)
+    } catch (e) {
+      bringing = false
+      showError(e)
+    }
   }
   async function changed(again: boolean) {
     const st = await api.settings()
@@ -436,9 +456,10 @@
   {#if !ready}
     <div></div>
   {:else if !hasFolders}
-    <div class="welcome">
+    <div class="welcome" inert={bringing} class:busy={bringing}>
       <h1>{S.welcome}</h1>
       <p class="muted">{S.welcomeWhat}</p>
+      {#if fresh}<p class="bring">{S.bringAsk} <button class="link" disabled={bringing} onclick={bring}>{bringing ? S.bringing : S.bringFrom}</button></p>{/if}
       <FolderTree bind:picks />
       <div class="go"><button class="btn primary" disabled={![...picks.values()].includes('on')} onclick={firstSave}>{S.saveAndRead}</button></div>
     </div>
@@ -500,6 +521,10 @@
   .welcome { padding: 28px 40px 20px; display: flex; flex-direction: column; min-height: 0; max-width: 820px; width: 100%; margin: 0 auto; }
   .welcome h1 { margin: 0 0 6px; font-size: 26px; }
   .welcome p { margin: 0 0 16px; max-width: 70ch; }
+  .bring { margin: -6px 0 14px; }
+  .welcome.busy { opacity: 0.6; cursor: progress; }
+  .bring .link { border: 0; background: none; padding: 0; color: var(--link); font: inherit; cursor: pointer; }
+  .bring .link:hover { text-decoration: underline; }
   .go { display: flex; justify-content: flex-end; margin-top: 12px; }
   /* The read state gives way last: fitBar shortens the network line, then leaves out Cache and
      the version, before the state is cut. */
