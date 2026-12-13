@@ -65,6 +65,8 @@ pub enum Refused {
     Unfinished(String),
     /// The lock file could not be made.
     Lock(String),
+    /// A settings or Marks file that is there but cannot be read.
+    Unreadable { file: PathBuf, e: String },
 }
 
 impl Refused {
@@ -76,6 +78,11 @@ impl Refused {
                 file.display()
             ),
             Refused::Running => "FilesViewHub is running from this folder already, on this PC or another. Use that window, or close it first.".into(),
+            Refused::Unreadable { file, e } => format!(
+                "FilesViewHub cannot read {} ({e}). It changed nothing, so nothing is lost. Close any program using \
+                 StoredData (a sync or backup program, a virus checker) and start FilesViewHub again.",
+                file.display()
+            ),
             Refused::Lock(e) => format!("FilesViewHub cannot make its lock file in StoredData ({e}). Check that the folder can be written, and start it again."),
             Refused::Unfinished(e) => format!(
                 "FilesViewHub could not finish bringing your data from the older copy ({e}). Nothing is lost: \
@@ -91,7 +98,7 @@ impl Refused {
             Refused::Newer { .. } => "FilesViewHub is older than its data",
             Refused::Running => "FilesViewHub is running already",
             Refused::Unfinished(_) => "FilesViewHub could not finish bringing your data",
-            Refused::Lock(_) => "FilesViewHub cannot start",
+            Refused::Lock(_) | Refused::Unreadable { .. } => "FilesViewHub cannot start",
         }
     }
 }
@@ -105,6 +112,7 @@ pub fn open(dir: &Path) -> Result<Opened, Refused> {
     let brought = finish_bringing(dir).map_err(Refused::Unfinished)?;
     adopt_tmp(dir);
     newer(dir)?;
+    readable(dir)?;
     for (name, to, steps) in KEPT {
         if let Err(e) = upgrade(dir, name, to, steps) {
             log::warn!("{name} could not be upgraded to version {to} ({e}); it is read as it is");
@@ -134,6 +142,27 @@ fn step_up(val: &mut Value, from: u32, to: u32, steps: &[Step]) {
         step(val);
     }
     val["v"] = to.into();
+}
+
+/// Refuses a settings or Marks file that is there but cannot be read, tried again for 2 s (a virus
+/// checker holds a file a moment): read as missing, the first change would save over it.
+fn readable(dir: &Path) -> Result<(), Refused> {
+    for name in ["settings.json", "marks.json"] {
+        let file = dir.join(name);
+        let mut tries = 0;
+        loop {
+            match std::fs::read(&file) {
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) if tries == 10 => return Err(Refused::Unreadable { file, e: e.to_string() }),
+                Err(_) => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The Marks, upgraded as they are read: a `marks.json` the upgrade above could not write (a
@@ -574,6 +603,25 @@ mod tests {
     }
 
     /// Each kept file has one upgrade step for each version before its own.
+    /// A settings or Marks file that is there but cannot be read (a program holding it, no
+    /// permission) stops the app: read as missing, the first change would save over it.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_file_that_cannot_be_read_stops_the_app() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp("unreadable");
+        put(&d, "marks.json", "marks-v3.json");
+        let f = d.join("marks.json");
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&f).is_ok() {
+            return; // run as root: every file reads
+        }
+        let r = open(&d).err();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(r, Some(Refused::Unreadable { .. })), "{r:?}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), fixture("marks-v3.json"));
+    }
+
     #[test]
     fn every_kept_file_has_its_steps() {
         for (name, to, steps) in KEPT {
