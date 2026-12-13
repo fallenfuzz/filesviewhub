@@ -495,7 +495,13 @@ pub fn inside(id: &str) -> String {
 
 /// The key of path `rel` inside checked folder or folder `id`; `id` itself when `rel` is empty.
 pub fn key_in(id: &str, rel: &str) -> String {
-    if rel.is_empty() { id.to_string() } else { format!("{}{rel}", inside(id)) }
+    if rel.is_empty() {
+        return id.to_string();
+    }
+    // One String: a read keys every Work.
+    let mut key = inside(id);
+    key.push_str(rel);
+    key
 }
 
 /// The path inside `id` of the key `key`, as it is written; None for `id` itself or a key

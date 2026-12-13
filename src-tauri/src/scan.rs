@@ -6,6 +6,7 @@
 use crate::drives::{self, Drive};
 use crate::store::{CheckedFolder, Kind};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -380,23 +381,17 @@ impl Dir {
 
 /// Compares names the way a person reads them: "Part 2" before "Part 10", case aside.
 pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    // Byte positions in `a` and `b`: it runs for every pair a sort compares, so it makes no String.
+    let (mut i, mut j) = (0, 0);
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        match (a[i..].chars().next(), b[j..].chars().next()) {
             (None, None) => return Ordering::Equal,
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut n = String::new();
-                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
-                    n.push(c);
-                    x.next();
-                }
-                let mut m = String::new();
-                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
-                    m.push(d);
-                    y.next();
-                }
+                let n = &a[i..i + a[i..].bytes().take_while(u8::is_ascii_digit).count()];
+                let m = &b[j..j + b[j..].bytes().take_while(u8::is_ascii_digit).count()];
+                (i, j) = (i + n.len(), j + m.len());
                 let (n2, m2) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
                 let o = n2.len().cmp(&m2.len()).then_with(|| n2.cmp(m2));
                 if o != Ordering::Equal {
@@ -404,12 +399,13 @@ pub fn natural(a: &str, b: &str) -> Ordering {
                 }
             }
             (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
+                if c != d {
+                    let o = c.to_lowercase().cmp(d.to_lowercase());
+                    if o != Ordering::Equal {
+                        return o;
+                    }
                 }
-                x.next();
-                y.next();
+                (i, j) = (i + c.len_utf8(), j + d.len_utf8());
             }
         }
     }
@@ -680,6 +676,11 @@ pub fn title_of(name: &str, strip_ext: bool) -> String {
 /// their order (`numbered`).
 fn title_in(name: &str, strip_ext: bool, keep: bool) -> String {
     let base = name_base(name, strip_ext);
+    squeeze(lesson_rest(&base).filter(|_| !keep).unwrap_or(&base))
+}
+
+/// What `base` (a `name_base`) is with its lesson number cut, when it starts with one.
+fn lesson_rest(base: &str) -> Option<&str> {
     // A lesson number is "01 ", "1. ", "2) " or "3 - ", not the start of a title like "101 Dalmatians",
     // "3-D Printing" (a "-" needs a space beside it) or "2.1 Intro" (a lesson's own number).
     let digits = base.chars().take_while(|c| c.is_ascii_digit()).count();
@@ -689,13 +690,37 @@ fn title_in(name: &str, strip_ext: bool, keep: bool) -> String {
     let marked = next('.').is_some() || next(')').is_some() || dash;
     let rest = after.trim_start_matches(['.', ')', '-']).trim_start();
     let decimal = next('.').flatten().is_some_and(|c| c.is_ascii_digit());
-    let t = if !keep && !decimal && (1..=3).contains(&digits) && !rest.is_empty() && (marked || base.starts_with('0')) { rest } else { base.as_str() };
-    t.split_whitespace().collect::<Vec<_>>().join(" ")
+    (!decimal && (1..=3).contains(&digits) && !rest.is_empty() && (marked || base.starts_with('0'))).then_some(rest)
 }
 
-fn name_base(name: &str, strip_ext: bool) -> String {
+fn name_base(name: &str, strip_ext: bool) -> Cow<'_, str> {
     let base = if strip_ext { name.rsplit_once('.').map(|(a, _)| a).unwrap_or(name) } else { name };
-    base.trim_start_matches('!').replace('_', " ")
+    let base = base.trim_start_matches('!');
+    if base.contains('_') { Cow::Owned(base.replace('_', " ")) } else { Cow::Borrowed(base) }
+}
+
+/// `s.to_lowercase()`, borrowed when `s` is ASCII with no capital letter, as most names a read
+/// looks at are.
+fn lower(s: &str) -> Cow<'_, str> {
+    if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) { Cow::Borrowed(s) } else { Cow::Owned(s.to_lowercase()) }
+}
+
+/// `s` with each run of white space one space and none at either end, made in one String: it
+/// runs for every name a read titles.
+fn squeeze(s: &str) -> String {
+    squeeze_by(s, char::is_whitespace)
+}
+
+/// `squeeze`, with the characters `gap` says yes to as white space.
+fn squeeze_by(s: &str, gap: impl Fn(char) -> bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for w in s.split(gap).filter(|w| !w.is_empty()) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
 }
 
 /// Names side by side keep their leading numbers when more than half of them start with one
@@ -709,7 +734,8 @@ fn numbered<'a>(names: impl IntoIterator<Item = &'a str>, strip_ext: bool) -> bo
         // A number a title would lose, or one standing apart: "1 Intro", "2.1 Intro".
         let apart = base[digits..].starts_with([' ', '.', ')']) || base[digits..].starts_with("- ");
         all += 1;
-        if title_in(name, strip_ext, false) != title_in(name, strip_ext, true) || ((1..=3).contains(&digits) && apart && !rest.is_empty()) {
+        // A title that loses its number differs from the one that keeps it: the number is cut.
+        if lesson_rest(&base).is_some() || ((1..=3).contains(&digits) && apart && !rest.is_empty()) {
             n += 1;
         }
     }
@@ -725,32 +751,45 @@ pub fn clean_title(name: &str, strip_ext: bool) -> (String, Option<u16>) {
 /// `clean_title`, its lesson number kept when `keep` (`title_in`).
 fn clean_title_in(name: &str, strip_ext: bool, keep: bool) -> (String, Option<u16>) {
     let mut t = title_in(name, strip_ext, keep);
-    let mut year = None;
+    let (mut year, mut changed) = (None, false);
     let four = |s: &str| (s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u16>().ok()).flatten();
     if let Some(r) = t.strip_prefix('[') && let Some(y) = r.get(..4).and_then(four) && r[4..].starts_with([']', '}']) {
         year = Some(y);
         t = r[5..].trim_start().to_string();
     }
-    let lower = t.to_lowercase();
-    if let Some(i) = lower.rfind(" - pdf - ") && let Some(y) = four(t[i + 9..].trim()) {
+    // Each test below runs only when the text it looks for can be there: a read titles every file.
+    if t.contains(" - ") && let Some(i) = t.to_lowercase().rfind(" - pdf - ") && let Some(y) = four(t[i + 9..].trim()) {
         year = year.or(Some(y));
         t.truncate(i);
+        changed = true;
     }
     for junk in ["(Z-Library)", "(z-library)", "(from kfx)"] {
-        t = t.replace(junk, "");
+        if t.contains(junk) {
+            t = t.replace(junk, "");
+            changed = true;
+        }
     }
-    if t.to_lowercase().ends_with("- youtube") {
+    if t.contains('-') && t.to_lowercase().ends_with("- youtube") {
         t.truncate(t.len() - "- youtube".len());
+        changed = true;
     }
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-    (t.trim_matches([' ', '-']).to_string(), year)
+    // `title_in` squeezed it already; only a cut above can leave white space to squeeze again.
+    let t = if changed { squeeze(&t) } else { t };
+    let cut = t.trim_matches([' ', '-']);
+    (if cut.len() == t.len() { t } else { cut.to_string() }, year)
 }
 
 /// The name that groups a book's formats: case, spaces, "_" and "(from kfx)" aside; a book named
 /// by its ISBN groups by the number.
 fn stem_key(name: &str) -> String {
-    let s = name.rsplit_once('.').map(|(a, _)| a).unwrap_or(name).to_lowercase().replace("(from kfx)", "").replace('{', "[").replace('}', "]");
-    let s = s.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut s = lower(name.rsplit_once('.').map(|(a, _)| a).unwrap_or(name));
+    if s.contains("(from kfx)") {
+        s = Cow::Owned(s.replace("(from kfx)", ""));
+    }
+    if s.contains(['{', '}']) {
+        s = Cow::Owned(s.replace('{', "[").replace('}', "]"));
+    }
+    let s = squeeze_by(&s, |c| c == '_' || c.is_whitespace());
     let digits = s.chars().take_while(|c| c.is_ascii_digit()).count();
     if (10..=13).contains(&digits) && !s[digits..].starts_with(|c: char| c.is_alphanumeric()) {
         return s[..digits].to_string();
@@ -833,7 +872,7 @@ fn part_name(name: &str) -> bool {
 /// "Том 2" or, for a folder, a number of up to three digits; a file named "300" or "2010" is a title.
 fn part_label(name: &str, is_folder: bool) -> bool {
     const WORDS: &[&str] = &["cd", "disc", "disk", "диск", "version", "vol", "volume", "part", "pt", "book", "книга", "часть", "том"];
-    let n = name.trim().to_lowercase();
+    let n = lower(name.trim());
     let word = WORDS.iter().filter(|w| n.starts_with(*w)).max_by_key(|w| w.len()).map_or("", |w| w);
     let num = n[word.len()..].trim_start_matches([' ', '.', '_', '-']);
     (1..=3).contains(&num.len()) && num.bytes().all(|b| b.is_ascii_digit()) && (!word.is_empty() || (is_folder && num.len() == n.len()))
@@ -1028,6 +1067,9 @@ impl<'a> Ctx<'a> {
     /// The folder at `rel` has a Folder kind, or holds one below it: it is never one Work, so the
     /// folder with the kind stays a folder and is read as that kind (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`).
     fn holds_kind(&self, rel: &str) -> bool {
+        if self.kinds.is_empty() {
+            return false;
+        }
         let rel = crate::store::case(rel);
         let below = format!("{rel}/");
         self.kinds.keys().any(|k| *k == rel || k.starts_with(&below))
@@ -1091,10 +1133,15 @@ fn keep_numbers(items: &mut [Item], grid: bool) {
 }
 
 fn item(f: &F, rel: String, role: Role, group: String) -> Item {
+    item_titled(f, rel, role, group, clean_title(&f.name, true).0)
+}
+
+/// `item` with its title made already.
+fn item_titled(f: &F, rel: String, role: Role, group: String, title: String) -> Item {
     Item {
         name: f.name.clone(),
         key: rel.clone(),
-        title: clean_title(&f.name, true).0,
+        title,
         rel,
         path: f.path.to_string_lossy().into(),
         ext: f.ext.clone(),
@@ -1108,8 +1155,8 @@ fn item(f: &F, rel: String, role: Role, group: String) -> Item {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn make_work(ctx: &mut Ctx, rel: &str, name: &str, strip_ext: bool, keep: bool, path: String, folder: &[String], is_folder: bool, items: Vec<Item>) {
+/// A Work of `items`, titled `titled` (`clean_title_in` of its name: title and year).
+fn make_work(ctx: &mut Ctx, rel: &str, titled: (String, Option<u16>), path: String, folder: &[String], is_folder: bool, items: Vec<Item>) {
     let mut media: Vec<String> = vec![];
     for i in items.iter().filter(|i| matches!(i.role, Role::Main | Role::Doc)) {
         if let Some(m) = class_of(&i.ext).and_then(medium) && !media.iter().any(|x| x == m) {
@@ -1117,9 +1164,11 @@ fn make_work(ctx: &mut Ctx, rel: &str, name: &str, strip_ext: bool, keep: bool, 
         }
     }
     // A Work's first Medium is what most of its items are: a book with its audio reads first.
-    let main: Vec<&str> = items.iter().filter(|i| i.role == Role::Main).filter_map(|i| class_of(&i.ext).and_then(medium)).collect();
-    media.sort_by_key(|m| std::cmp::Reverse(main.iter().filter(|x| *x == m).count()));
-    let (title, year) = clean_title_in(name, strip_ext, keep);
+    if media.len() > 1 {
+        let main: Vec<&str> = items.iter().filter(|i| i.role == Role::Main).filter_map(|i| class_of(&i.ext).and_then(medium)).collect();
+        media.sort_by_key(|m| std::cmp::Reverse(main.iter().filter(|x| *x == m).count()));
+    }
+    let (title, year) = titled;
     let title = part_title(title, folder, is_folder);
     ctx.out.push(Work {
         id: crate::store::key_in(&ctx.id_base, rel),
@@ -1166,9 +1215,14 @@ fn grouped(ctx: &mut Ctx, files: Vec<(&F, String)>, rel: &str, folder: &[String]
     for mut fs in ordered {
         fs.sort_by_key(|(f, _)| (!f.media(), priority(&f.ext)));
         let first = fs[0].0;
-        let base = first.name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&first.name).to_string();
-        let mut items: Vec<Item> = fs.iter().map(|(f, r)| item(f, r.clone(), Role::Main, String::new())).collect();
-        for i in items.iter_mut().filter(|_| keep) {
+        let base = first.name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&first.name);
+        // The Work's title is its first file's, made once for both.
+        let titled = clean_title_in(&first.name, true, keep);
+        let mut items = Vec::with_capacity(fs.len());
+        for (n, (f, r)) in fs.into_iter().enumerate() {
+            items.push(if n == 0 { item_titled(f, r, Role::Main, String::new(), titled.0.clone()) } else { item(f, r, Role::Main, String::new()) });
+        }
+        for i in items[1..].iter_mut().filter(|_| keep) {
             i.title = clean_title_in(&i.name, true, true).0;
         }
         if first.class == Some(Class::Video) {
@@ -1179,7 +1233,7 @@ fn grouped(ctx: &mut Ctx, files: Vec<(&F, String)>, rel: &str, folder: &[String]
                 items.push(Item { lang, key: items[0].key.clone(), ..item(c, r.clone(), Role::Cc, String::new()) });
             }
         }
-        make_work(ctx, &join(rel, &base), &first.name, true, keep, first.path.to_string_lossy().into(), folder, false, items);
+        make_work(ctx, &join(rel, base), titled, first.path.to_string_lossy().into(), folder, false, items);
     }
     for (c, r) in caps {
         if !taken.contains(&r) {
@@ -1289,7 +1343,7 @@ fn folder_work(ctx: &mut Ctx, d: &Dir, path: &Path, rel: &str, folder: &[String]
         }
     }
     let keep = ctx.keep;
-    make_work(ctx, &format!("{rel}/"), &d.name, false, keep, path.to_string_lossy().into(), folder, true, items);
+    make_work(ctx, &format!("{rel}/"), clean_title_in(&d.name, false, keep), path.to_string_lossy().into(), folder, true, items);
     // A grid of titles shows their numbers; a list numbers its rows itself (a course's lessons, tracks).
     let w = ctx.out.last_mut().unwrap();
     let grid = crate::thumbs::grid(w);
