@@ -24,7 +24,11 @@ export class MemoryApi implements CatalogApi, ChangesApi {
   onDisk = new Map<string, Packed>()
   private sections: { p: Packed; stamp: number }[]
   private stamp = 0
+  /** The catalog's version: raised by every change, a read, a forget, a rename, a drive check that marks. */
+  private changes = 0
+  /** Sections whose Drive was taken away, and those a drive check marked not connected. */
   private away = new Set<string>()
+  private marked = new Set<string>()
   /** The settings: a checked folder for each Section whose id is a checked folder's (`{serial}:{path}`). */
   settingsHeld: Settings = { v: 1, folders: [], cache_dir: null, ui: null, open_with: {}, photo_gap: 4, folder_kinds: {}, offered: [] }
   /** The commands called, by name, in order. */
@@ -58,16 +62,17 @@ export class MemoryApi implements CatalogApi, ChangesApi {
     const at = this.sections.findIndex(x => x.p.id === p.id)
     const same = at >= 0 && JSON.stringify([this.sections[at].p.w, this.sections[at].p.u]) === JSON.stringify([p.w, p.u])
     const next = { p, stamp: same ? this.sections[at].stamp : ++this.stamp }
+    this.changes++
     if (at < 0) this.sections.push(next)
     else this.sections[at] = next
   }
-  /** Drive of Section `id` taken away: the next `drivesAway` names it. */
+  /** Drive of Section `id` taken away: the next `drivesAway` marks it and names it. */
   unplug(id: string) { this.away.add(id) }
 
   async catalog(): Promise<Heads> {
-    return { v: 3, sections: this.sections.map(({ p, stamp }) => {
+    return { v: 3, changes: this.changes, sections: this.sections.map(({ p, stamp }) => {
       const { w, u, ...rest } = p
-      return { ...rest, online: rest.online && !this.away.has(p.id), w: w.length, u: u.length, stamp }
+      return { ...rest, online: rest.online && !this.marked.has(p.id), w: w.length, u: u.length, stamp }
     }) }
   }
   private at(stamp: number, id: string) {
@@ -98,14 +103,22 @@ export class MemoryApi implements CatalogApi, ChangesApi {
   }
   async forgetFolder(id: string) {
     this.sections = this.sections.filter(x => x.p.id !== id)
+    this.changes++
     return this.catalog()
   }
   async renameSection(id: string, name: string | null) {
     const x = this.sections.find(x => x.p.id === id)
     if (x) x.p = { ...x.p, name: name ?? x.p.id }
+    this.changes++
     return this.catalog()
   }
-  async drivesAway() { return this.sections.filter(x => this.away.has(x.p.id)).map(x => x.p.id) }
+  /** Marks the Sections whose Drive was taken away, once, as the core does (`Keeper::mark_away`). */
+  async drivesAway() {
+    const ids = this.sections.filter(x => this.away.has(x.p.id) && !this.marked.has(x.p.id)).map(x => x.p.id)
+    if (!ids.length) return { ids, changes: 0 }
+    for (const id of ids) this.marked.add(id)
+    return { ids, changes: ++this.changes }
+  }
   async marks() { return this.marksHeld }
   async thumbs() { return this.thumbsHeld }
 

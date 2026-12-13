@@ -262,7 +262,7 @@ fn catalog(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
 }
 
 fn heads_of(state: &AppState) -> Result<tauri::ipc::Response, String> {
-    let heads = state.keeper.with_section_stamps(|c, st| serde_json::to_string(&packed::heads(c, st))).map_err(err)?;
+    let heads = state.keeper.with_section_stamps(|c, st, n| serde_json::to_string(&packed::heads(c, st, n))).map_err(err)?;
     Ok(tauri::ipc::Response::new(heads))
 }
 
@@ -302,16 +302,17 @@ async fn scan(app: AppHandle, only: Option<String>, under: Option<Vec<String>>) 
 
 /// Marks the Sections on a Drive unplugged since they were read as not connected, with no folder
 /// read and no network drive asked; the page asks when its window gets focus and every 10 s.
-/// The ids marked, for the page to grey; none while the folders are read, since that read decides.
+/// The ids marked, for the page to grey, and the catalog's version after; none while the folders
+/// are read, since that read decides.
 #[tauri::command]
-async fn drives_away(app: AppHandle) -> Result<Vec<String>, String> {
+async fn drives_away(app: AppHandle) -> Result<keeper::Away, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     // A drive slow to answer can hold the listing up: one check at a time.
     static CHECKING: AtomicBool = AtomicBool::new(false);
     let keeper = app.state::<AppState>().keeper.clone();
-    let Some(reads) = keeper.read_count() else { return Ok(vec![]) };
+    let Some(reads) = keeper.read_count() else { return Ok(keeper::Away::default()) };
     if CHECKING.swap(true, Ordering::SeqCst) {
-        return Ok(vec![]);
+        return Ok(keeper::Away::default());
     }
     let ds = tauri::async_runtime::spawn_blocking(drives::present).await;
     CHECKING.store(false, Ordering::SeqCst);

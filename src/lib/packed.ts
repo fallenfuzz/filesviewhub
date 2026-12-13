@@ -13,8 +13,11 @@ export interface CUnlisted { r: string; n?: string; p?: string; f?: string[]; o?
 /** A Section without its Works and unlisted files, how many of each it has (`w`, `u`), and its
  * stamp, which each part asked for names: a new one when a read changed its Works or unlisted files. */
 export type Head = Omit<Section, 'works' | 'unlisted'> & { w: number; u: number; stamp?: number }
-/** What the core sends first: every Section's head. */
-export interface Heads { v: number; sections: Head[] }
+/** What the core sends first: every Section's head, and the catalog's version (`changes`), raised
+ * by every change to it, so heads older than those applied are dropped. */
+export interface Heads { v: number; changes: number; sections: Head[] }
+/** The Sections a drive check marked not connected, and the catalog's version after (keeper.rs `Away`). */
+export interface Away { ids: string[]; changes: number }
 
 const sepOf = (sp: string) => (sp.startsWith('/') ? '/' : '\\')
 const joinPath = (a: string, b: string, sep: string) => {

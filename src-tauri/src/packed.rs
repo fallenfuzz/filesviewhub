@@ -184,15 +184,17 @@ fn head<W, U>(s: &Section, w: W, u: Option<U>) -> Head<'_, W, U> {
 #[derive(Serialize)]
 pub struct Heads<'a> {
     v: u32,
+    /// The catalog's version (`Keeper::changes`): the page drops heads older than those it applied.
+    changes: u64,
     sections: Vec<Head<'a, usize, usize>>,
 }
 
-/// The heads of `cat`, with each Section's stamp from `stamps` (0 when not listed).
-pub fn heads<'a>(cat: &'a Catalog, stamps: &HashMap<String, u64>) -> Heads<'a> {
+/// The heads of `cat` at version `changes`, with each Section's stamp from `stamps` (0 when not listed).
+pub fn heads<'a>(cat: &'a Catalog, stamps: &HashMap<String, u64>, changes: u64) -> Heads<'a> {
     let sections = cat.sections.iter()
         .map(|s| Head { stamp: Some(stamps.get(&s.id).copied().unwrap_or(0)), ..head(s, s.works.len(), Some(s.unlisted.len())) })
         .collect();
-    Heads { v: VERSION, sections }
+    Heads { v: VERSION, changes, sections }
 }
 
 /// The part of Section `id`'s unlisted files from `from`, packed; None when there is no such Section.

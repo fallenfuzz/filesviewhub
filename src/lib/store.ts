@@ -6,7 +6,7 @@
 // window mirrors it in `store.svelte.ts`.
 import type { Catalog, Marks, Section, Thumb, Thumbs, Unlisted, Work } from './model'
 import { noMarks } from './progress'
-import { sectionOf, unpack, unpackUnlisted, type CUnlisted, type CWork, type Head, type Heads } from './packed'
+import { sectionOf, unpack, unpackUnlisted, type Away, type CUnlisted, type CWork, type Head, type Heads } from './packed'
 import { relsOf } from './rels'
 
 /** The core's commands the store calls (src-tauri/src/lib.rs). */
@@ -22,8 +22,9 @@ export interface CatalogApi {
   scan(only: string | null, under: string[] | null): Promise<Heads>
   forgetFolder(id: string): Promise<Heads>
   renameSection(id: string, name: string | null): Promise<Heads>
-  /** Marks the Sections on a Drive unplugged since they were read not connected; their ids. */
-  drivesAway(): Promise<string[]>
+  /** Marks the Sections on a Drive unplugged since they were read not connected; their ids, and
+   * the catalog's version after. */
+  drivesAway(): Promise<Away>
   marks(): Promise<Marks>
   thumbs(): Promise<Thumbs>
 }
@@ -63,9 +64,12 @@ export class CatalogStore {
   onchange: (c: Change) => void = () => {}
   /** The stamp of each Section held, by id. */
   private stamps = new Map<string, number>()
-  /** Catalog changes asked for, and the newest one applied: an older one done later is dropped. */
-  private asked = 0
-  private applied = 0
+  /** The catalog's version in the heads applied last: heads older than it are dropped, as replies
+   * to separate commands can arrive out of order. */
+  private applied = -1
+  /** Drive checks newer than the heads applied: heads taken before one still show its Sections
+   * connected, so they are greyed again. */
+  private greyed: Away[] = []
 
   constructor(private api: CatalogApi) {}
 
@@ -84,9 +88,8 @@ export class CatalogStore {
 
   /** Takes `heads`: a Section held at its stamp keeps its Works and unlisted files, every other is
    * asked for in parts. A Section changed while it is sent starts it again from new heads, the
-   * Sections already taken kept. False when a change asked for later was applied first. */
+   * Sections already taken kept. False when heads newer than these were applied first. */
   async apply(heads: Heads): Promise<boolean> {
-    const ticket = ++this.asked
     const got = new Map<string, { stamp: number; works: Work[]; unlisted: Unlisted[] }>()
     for (let tries = 0; ; tries++) {
       try {
@@ -99,9 +102,11 @@ export class CatalogStore {
           got.set(h.id, fetched)
           sections.push(sectionOf(h, fetched.works, fetched.unlisted))
         }
-        if (ticket < this.applied) return false
-        this.applied = ticket
-        this.catalog = { v: heads.v, sections }
+        if (heads.changes < this.applied) return false
+        this.applied = heads.changes
+        this.greyed = this.greyed.filter(g => g.changes > heads.changes)
+        const away = new Set(this.greyed.flatMap(g => g.ids))
+        this.catalog = { v: heads.v, sections: away.size ? sections.map(s => (away.has(s.id) ? { ...s, online: false } : s)) : sections }
         this.stamps = new Map(heads.sections.map(h => [h.id, h.stamp ?? 0]))
         this.onchange({ what: 'catalog' })
         return true
@@ -136,13 +141,18 @@ export class CatalogStore {
 
   /** Asks which Drives went away and greys their Sections, with no folder read; their ids. */
   async drivesAway(): Promise<string[]> {
-    const ids = await this.api.drivesAway()
-    this.away(ids)
-    return ids
+    const a = await this.api.drivesAway()
+    this.away(a)
+    return a.ids
   }
 
-  /** Sections `ids` are not connected: only they change, so a rename or a removal made meanwhile stays. */
-  away(ids: string[]) {
+  /** Sections `a.ids` are not connected: only they change, so a rename or a removal made meanwhile
+   * stays. Heads at its version or newer already show it; heads older, still on their way, are
+   * greyed again when applied. */
+  away(a: Away) {
+    if (!a.ids.length || a.changes <= this.applied) return
+    this.greyed.push(a)
+    const ids = a.ids
     if (!this.catalog.sections.some(s => s.online && ids.includes(s.id))) return
     this.catalog = { ...this.catalog, sections: this.catalog.sections.map(s => (ids.includes(s.id) ? { ...s, online: false } : s)) }
     this.onchange({ what: 'catalog' })

@@ -28,6 +28,14 @@ pub trait Workers: Send + Sync {
     fn changed(&self, catalog: &Catalog, only: Option<&[String]>);
 }
 
+/// The Sections a drive check marked not connected, and the catalog's version after (`changes`);
+/// no ids and version 0 when it marked none.
+#[derive(serde::Serialize, Default, Debug, PartialEq)]
+pub struct Away {
+    pub ids: Vec<String>,
+    pub changes: u64,
+}
+
 /// The drives connected now.
 pub type Drives = Box<dyn Fn() -> Vec<Drive> + Send + Sync>;
 
@@ -43,6 +51,10 @@ pub struct Keeper {
     /// files; none (0) for a Section no read has changed since the app started. Taken only while
     /// the catalog's lock is held, and never held while taking another lock.
     sections: Mutex<HashMap<String, u64>>,
+    /// The catalog's version: raised, under its lock, by every change to it (a read, a forget, a
+    /// rename, a drive marked away). The heads and the drive check carry it, so the page drops a
+    /// reply older than one it applied, as replies to separate commands can arrive out of order.
+    changes: AtomicU64,
     /// How many reads have changed the catalog: a drive check whose listing is older than a read
     /// is dropped, since the read saw the drives later.
     reads: AtomicU64,
@@ -126,6 +138,7 @@ impl Keeper {
             settings: Mutex::new(settings),
             stamp: AtomicU64::new(0),
             sections: Mutex::new(HashMap::new()),
+            changes: AtomicU64::new(0),
             reads: AtomicU64::new(0),
             waiting: AtomicUsize::new(0),
             queue: Mutex::new(Queue::default()),
@@ -151,12 +164,13 @@ impl Keeper {
         f(&c, self.stamp.load(Ordering::SeqCst))
     }
 
-    /// Lends the catalog and each Section's stamp by id; a Section not listed is at 0.
+    /// Lends the catalog, each Section's stamp by id (a Section not listed is at 0) and the
+    /// catalog's version (`changes`).
     #[track_caller]
-    pub fn with_section_stamps<R>(&self, f: impl FnOnce(&Catalog, &HashMap<String, u64>) -> R) -> R {
+    pub fn with_section_stamps<R>(&self, f: impl FnOnce(&Catalog, &HashMap<String, u64>, u64) -> R) -> R {
         let c = self.lock_catalog();
         let st = self.sections.lock().unwrap();
-        f(&c, &st)
+        f(&c, &st, self.changes.load(Ordering::SeqCst))
     }
 
     /// Lends the catalog while Section `id` is still at `stamp`; None when it changed or is gone.
@@ -181,8 +195,9 @@ impl Keeper {
     /// Saves the catalog while its lock is still held, after the change made under it: two changes
     /// in flight then reach the file in the order they were made, and the file never holds an
     /// older catalog than the app shows. The settings are let go first, so the commands that take
-    /// them alone never wait for this save.
+    /// them alone never wait for this save. It raises the catalog's version (`changes`).
     fn save_catalog(&self, c: &MutexGuard<Catalog>) -> Result<(), String> {
+        self.changes.fetch_add(1, Ordering::SeqCst);
         store::save_rebuildable(&self.file("catalog.json"), &**c)
     }
 
@@ -321,6 +336,7 @@ impl Keeper {
             *c = cat.clone();
             // Raised with the catalog, so a drive check listed before this read is dropped.
             self.reads.fetch_add(1, Ordering::SeqCst);
+            self.changes.fetch_add(1, Ordering::SeqCst);
             let now = self.stamp.fetch_add(1, Ordering::SeqCst) + 1;
             let mut st = self.sections.lock().unwrap();
             *st = cat.sections.iter().zip(&changed)
@@ -352,26 +368,26 @@ impl Keeper {
     /// Marks the Sections on a Drive not `present` as not connected, with no folder read, and
     /// returns their ids; none when a read runs or waits, or one changed the catalog since
     /// `reads_before` (`read_count`) was taken before the drives were listed.
-    pub fn mark_away(&self, present: &drives::Present, reads_before: u64) -> Result<Vec<String>, String> {
+    pub fn mark_away(&self, present: &drives::Present, reads_before: u64) -> Result<Away, String> {
         settings_not_held()?;
         let folders = self.settings.lock().unwrap().folders.clone();
-        let cat = {
+        let (cat, changes) = {
             let mut c = self.lock_catalog();
             if self.read_count() != Some(reads_before) {
-                return Ok(vec![]);
+                return Ok(Away::default());
             }
             let away = scan::mark_away(&mut c, &folders, present);
             if away.is_empty() {
-                return Ok(away);
+                return Ok(Away::default());
             }
             for sec in c.sections.iter().filter(|s| away.contains(&s.id)) {
                 log::info!("{} is not connected", sec.path);
             }
             self.save_catalog(&c)?;
-            (away, c.clone())
+            ((away, c.clone()), self.changes.load(Ordering::SeqCst))
         };
         self.workers.changed(&cat.1, Some(&cat.0));
-        Ok(cat.0)
+        Ok(Away { ids: cat.0, changes })
     }
 
     /// Stops showing a checked folder: one gone from its Drive, or on a Drive that is not
@@ -668,7 +684,7 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(k.forget("00000001:Books"), Err(READING.into()));
-        assert!(k.mark_away(&drives::Present::default(), 1).unwrap().is_empty(), "the read decides");
+        assert!(k.mark_away(&drives::Present::default(), 1).unwrap().ids.is_empty(), "the read decides");
         assert_eq!(k.rename("00000001:Books", Some("Mine".into())), Err(READING.into()));
         assert_eq!(k.read_count(), None, "no drive check while reads run or wait");
         told.open();
@@ -876,14 +892,17 @@ mod tests {
         let none = drives::Present::default();
         let before = k.read_count().unwrap();
         k.read(None, None).unwrap();
-        assert!(k.mark_away(&none, before).unwrap().is_empty(), "listed before the last read");
+        assert!(k.mark_away(&none, before).unwrap().ids.is_empty(), "listed before the last read");
         let now = k.read_count().unwrap();
         let stamp = k.with_catalog(|_, s| s);
-        assert_eq!(k.mark_away(&none, now).unwrap(), ["00000007:Books"]);
+        let version = k.with_section_stamps(|_, _, v| v);
+        let away = k.mark_away(&none, now).unwrap();
+        assert_eq!(away.ids, ["00000007:Books"]);
+        assert_eq!(away.changes, version + 1, "a newer version, so older heads cannot undo it");
         assert!(!p.on_disk().sections[0].online);
         assert_eq!(told.changed.lock().unwrap().len(), 3);
         assert_eq!(k.with_catalog(|_, s| s), stamp, "the Works did not change");
-        assert!(k.mark_away(&none, now).unwrap().is_empty(), "marked once");
+        assert_eq!(k.mark_away(&none, now).unwrap(), Away::default(), "marked once");
     }
 
     /// A read gives a new stamp only to the Sections whose Works or unlisted files changed, so the
@@ -896,7 +915,7 @@ mod tests {
         p.file(1, "Comics/Watchmen/Watchmen.pdf");
         let root = PathBuf::from(&d.path);
         let (k, told) = keeper(&p, vec![folder(1, "Books", &root), folder(1, "Comics", &root)], Arc::new(Mutex::new(vec![d])));
-        let stamps = |k: &Keeper| k.with_section_stamps(|c, st| c.sections.iter().map(|s| st.get(&s.id).copied().unwrap_or(0)).collect::<Vec<_>>());
+        let stamps = |k: &Keeper| k.with_section_stamps(|c, st, _| c.sections.iter().map(|s| st.get(&s.id).copied().unwrap_or(0)).collect::<Vec<_>>());
         k.read(None, None).unwrap();
         let first = stamps(&k);
         assert!(first.iter().all(|&s| s > 0), "{first:?}");
@@ -919,9 +938,17 @@ mod tests {
         assert_eq!(k.with_section_at("00000001:Books", third[0], |c| c.sections.len()), Some(2));
         assert_eq!(k.with_section_at("00000001:Books", second[0], |_| ()), None, "an older stamp");
         assert_eq!(k.with_section_at("00000001:None", 0, |_| ()), None, "no such Section");
-        // A Section stays at its stamp through a rename, which changes only its head.
+        // A Section stays at its stamp through a rename, which changes only its head, but the
+        // catalog's version goes up with every change, a read or not.
+        let version = |k: &Keeper| k.with_section_stamps(|_, _, v| v);
+        let v = version(&k);
         k.rename("00000001:Comics", Some("Shelf".into())).unwrap();
         assert_eq!(stamps(&k), third);
+        assert_eq!(version(&k), v + 1);
+        k.read(None, None).unwrap();
+        assert_eq!(version(&k), v + 2);
+        k.forget("00000001:Comics").unwrap();
+        assert_eq!(version(&k), v + 3);
     }
 
     /// Forget drops the Section and the Split-out Sections made from it, from both files.

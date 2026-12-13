@@ -1,7 +1,7 @@
 // The Rust core's commands and the shapes they return (src-tauri/src/lib.rs, scan.rs, store.rs).
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
-import type { CUnlisted, CWork, Heads } from './packed'
+import type { Away, CUnlisted, CWork, Heads } from './packed'
 import type { BackupFile, Choice, Chosen, CoverResults, Detail, Drive, Folder, Imported, Info, Kind, KindPreview, LastMove, LogEntry, Mark, Marks, MovePlan, Moved, Picked, ProgramList, ReviewNews, ReviewRequest, Section, Settings, Sorting, Suggestion, Thumbs, Ui } from './model'
 export const api = {
   drives: () => invoke<Drive[]>('drives'),
@@ -18,8 +18,8 @@ export const api = {
   catalogPart: (stamp: number, id: string, from: number) => invoke<CWork[]>('catalog_part', { stamp, id, from }),
   catalogUnlisted: (stamp: number, id: string, from: number) => invoke<CUnlisted[]>('catalog_unlisted', { stamp, id, from }),
   scan: (only: string | null = null, under: string[] | null = null) => invoke<Heads>('scan', { only, under }),
-  /** Marks the Sections on a drive unplugged since they were read not connected; their ids. */
-  drivesAway: () => invoke<string[]>('drives_away'),
+  /** Marks the Sections on a drive unplugged since they were read not connected; their ids and the catalog's version after. */
+  drivesAway: () => invoke<Away>('drives_away'),
   forgetFolder: (id: string) => invoke<Heads>('forget_folder', { id }),
   /** Sets a Section's kind, and its name only with `rename`. */
   setSection: (id: string, name: string | null, kind: Kind | null, rename: boolean) => invoke<Settings>('set_section', { id, name, kind, rename }),

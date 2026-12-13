@@ -1,5 +1,7 @@
 # One catalog store in each window, behind an api seam
 
+Superseded on 2026-12-13 by `decisions/2026/12/13/heads-carry-the-catalogs-version.md`: heads carry the catalog's version and the store drops older ones, so heads applied last no longer win.
+
 ## Context
 
 Each window held its own catalog, Marks and thumbnails and asked the core for them itself:

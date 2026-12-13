@@ -165,6 +165,39 @@ test('a change asked for later and applied first is not undone by an older one',
   assert.deepEqual(store.catalog.sections.map(s => s.id), [COURSES.id], 'the forgotten Section stays gone')
 })
 
+test('heads that arrive out of order: the newer are kept', async () => {
+  const { api, store } = setup()
+  await store.load()
+  const older = await api.catalog()
+  const newer = await api.renameSection(COURSES.id, 'Shelf')
+  assert.ok(newer.changes > older.changes)
+  assert.equal(await store.apply(newer), true)
+  assert.equal(await store.apply(older), false, 'the older reply, arriving last, is dropped')
+  assert.equal(store.catalog.sections[0].name, 'Shelf')
+})
+
+test('a drive marked away while a read is applied stays grey', async () => {
+  const { api, store } = setup()
+  await store.load()
+  // The read's heads are taken before the drive check marks Books; its parts wait.
+  let release
+  const gate = new Promise(r => (release = r)), part = api.catalogPart.bind(api)
+  api.catalogPart = async (...a) => { await gate; return part(...a) }
+  api.onDisk.set(COURSES.id, lessOne(COURSES))
+  const slow = store.read()
+  await new Promise(r => setTimeout(r, 0))
+  api.unplug(BOOKS.id)
+  assert.deepEqual(await store.drivesAway(), [BOOKS.id])
+  assert.equal(store.catalog.sections[1].online, false)
+  release()
+  assert.equal(await slow, true)
+  assert.equal(store.catalog.sections[0].works.length, COURSES.w.length - 1, 'the read is applied')
+  assert.equal(store.catalog.sections[1].online, false, 'Books stays grey')
+  // Heads at the drive check's version or newer show it themselves.
+  await store.load()
+  assert.equal(store.catalog.sections[1].online, false)
+})
+
 test('forget and rename change the heads alone and send no part', async () => {
   const { api, store } = setup()
   await store.load()
