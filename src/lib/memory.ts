@@ -86,9 +86,12 @@ export class MemoryApi implements CatalogApi, ChangesApi {
   async catalogUnlisted(stamp: number, id: string, from: number) {
     return this.send(`${id}:u${from}`, this.at(stamp, id).u.slice(from, from + this.part))
   }
+  /** The folders each read was asked to read (`under`), in order. */
+  readUnder: (string[] | null)[] = []
   /** A read: every Section in `onDisk` (only `only`'s, when given) takes its place. */
-  async scan(only: string | null = null) {
+  async scan(only: string | null = null, under: string[] | null = null) {
     this.call('scan')
+    this.readUnder.push(under)
     for (const [id, p] of this.onDisk) if (only === null || only === id) { this.put(p); this.onDisk.delete(id) }
     return this.catalog()
   }

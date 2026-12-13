@@ -475,8 +475,9 @@ fn finish(dir: &mut Dir) {
             f.class = None;
         }
     }
-    dir.files.sort_by(|a, b| natural(&a.name, &b.name));
-    dir.dirs.sort_by(|a, b| natural(&a.name, &b.name));
+    // Names `natural` holds equal ("Part 01", "Part 1") by their bytes, so every read orders them alike.
+    dir.files.sort_by(|a, b| natural(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
+    dir.dirs.sort_by(|a, b| natural(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
 }
 
 /// The folders under `d` (at `rel`) with no file in them or below.
@@ -509,20 +510,26 @@ fn tree_of(sec: &Section) -> Dir {
     let mut seen = HashSet::new();
     let files = sec.works.iter().flat_map(|w| &w.items).map(|i| (&i.path, &i.name, i.size, i.mtime, i.cloud));
     let loose = sec.unlisted.iter().map(|u| (&u.path, &u.name, u.size, u.mtime, u.cloud));
+    // By folder first, so each folder is found in the tree once, not once per file: a Section can
+    // hold 600,000 files in thousands of folders.
+    let mut by_dir: HashMap<&Path, Vec<F>> = HashMap::new();
     for (path, name, size, mtime, cloud) in files.chain(loose) {
         let Some(rel) = path.strip_prefix(base) else { continue };
         if !seen.insert(path) {
             continue;
         }
+        let Some(dir) = Path::new(rel).parent() else { continue };
+        let ext = Path::new(name).extension().map(|x| x.to_string_lossy().to_lowercase()).filter(|x| !x.contains(' ')).unwrap_or_default();
+        by_dir.entry(dir).or_default().push(F { class: class_of(&ext), name: name.clone(), ext, size, mtime, cloud, path: PathBuf::from(path), preview: false });
+    }
+    for (dir, files) in by_dir {
         // By the system's own separators: on macOS a name may hold a backslash.
-        let parts: Vec<String> = Path::new(rel).components().filter_map(|c| match c {
+        let parts: Vec<String> = dir.components().filter_map(|c| match c {
             std::path::Component::Normal(x) => Some(x.to_string_lossy().into_owned()),
             _ => None,
         }).collect();
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-        let Some((_, dirs)) = parts.split_last() else { continue };
-        let ext = Path::new(name).extension().map(|x| x.to_string_lossy().to_lowercase()).filter(|x| !x.contains(' ')).unwrap_or_default();
-        at(&mut root, dirs).files.push(F { class: class_of(&ext), name: name.clone(), ext, size, mtime, cloud, path: PathBuf::from(path), preview: false });
+        at(&mut root, &parts).files.extend(files);
     }
     for e in &sec.empty {
         at(&mut root, &e.split('/').collect::<Vec<_>>());
@@ -551,8 +558,6 @@ pub fn preview_or_stop(sec: &Section, kind: Option<Kind>, cache: Option<&Path>, 
     let tree = tree_of(sec);
     let exact = sec.whole_tree && tree.total() == sec.files;
     let kind = kind.unwrap_or_else(|| guess(&tree));
-    let mut works = vec![];
-    let mut unlisted = vec![];
     // A picture whose name gives no date is opened for its date: one only in the cloud since the
     // last read is not, as a read would not open it either.
     fn recheck(d: &mut Dir, stop: &dyn Fn() -> bool) {
@@ -564,21 +569,11 @@ pub fn preview_or_stop(sec: &Section, kind: Option<Kind>, cache: Option<&Path>, 
         }
         d.dirs.iter_mut().for_each(|c| recheck(c, stop));
     }
+    let mut tree = tree;
     if kind == Kind::Photos {
-        let mut tree = tree;
         recheck(&mut tree, stop);
-        if stop() {
-            return None;
-        }
-        let mut dates = crate::photos::Dates::load(cache);
-        photos_section(&sec.id, &tree, Path::new(&sec.path), &mut dates, gap, kinds, &mut works, &mut unlisted, stop);
-        if stop() {
-            return None;
-        }
     } else {
         // A folder with the Folder kind Photos dates its pictures as a read would.
-        let photos = kinds.values().any(|k| *k == Kind::Photos);
-        let mut tree = tree;
         for rel in kinds.iter().filter(|(_, k)| **k == Kind::Photos).map(|(r, _)| r) {
             let mut at = Some(&mut tree);
             for part in rel.split('/') {
@@ -588,18 +583,44 @@ pub fn preview_or_stop(sec: &Section, kind: Option<Kind>, cache: Option<&Path>, 
                 recheck(d, stop);
             }
         }
-        let mut dates = crate::photos::Dates::load(cache.filter(|_| photos));
-        let mut ctx = Ctx::new(sec.id.clone(), kind, kinds, &mut works, &mut unlisted);
-        ctx.dates = Some(&mut dates);
-        ctx.gap = gap;
-        ctx.stop = stop;
-        walk(&mut ctx, &tree, Path::new(&sec.path), "", &mut vec![], true);
-        if stop() {
-            return None;
-        }
-        sort_works(&mut works);
+    }
+    if stop() {
+        return None;
+    }
+    let mut dates = dates_for(kind, kinds, cache);
+    let (works, _) = classify(&sec.id, kind, &tree, Path::new(&sec.path), kinds, &mut dates, gap, stop);
+    if stop() {
+        return None;
     }
     Some((kind, works, exact))
+}
+
+/// The dates read before that a read as `kind` with Folder kinds `kinds` uses: kept in `cache`
+/// when it dates pictures (a Photos Section, or a folder with the Folder kind Photos), else in
+/// memory only.
+fn dates_for(kind: Kind, kinds: &Kinds, cache: Option<&Path>) -> crate::photos::Dates {
+    crate::photos::Dates::load(cache.filter(|_| kind == Kind::Photos || kinds.values().any(|k| *k == Kind::Photos)))
+}
+
+/// A Section's Works and unlisted files, made from its whole folder `tree` (at `root` on disk) as
+/// `kind`: a Photos Section's Events and its folders of other kinds (`photos_section`), else its
+/// folders walked with their Folder kinds `kinds` (`walk`). The one kind dispatch a read, a read
+/// of some folders again and a preview share. `stop` is asked before each picture's date is
+/// read; once it says yes, what is made is cut short and the caller throws it away.
+#[allow(clippy::too_many_arguments)]
+fn classify(id: &str, kind: Kind, tree: &Dir, root: &Path, kinds: &Kinds, dates: &mut crate::photos::Dates, gap: i64, stop: &dyn Fn() -> bool) -> (Vec<Work>, Vec<Unlisted>) {
+    let (mut works, mut unlisted) = (vec![], vec![]);
+    if kind == Kind::Photos {
+        photos_section(id, tree, root, dates, gap, kinds, &mut works, &mut unlisted, stop);
+    } else {
+        let mut ctx = Ctx::new(id.to_string(), kind, kinds, &mut works, &mut unlisted);
+        ctx.dates = Some(dates);
+        ctx.gap = gap;
+        ctx.stop = stop;
+        walk(&mut ctx, tree, root, "", &mut vec![], true);
+        sort_works(&mut works);
+    }
+    (works, unlisted)
 }
 
 /// What an Insta360 video or preview name says of the shot, with its prefix and lens number left out:
@@ -634,11 +655,15 @@ pub fn is_cloud(md: &std::fs::Metadata) -> bool {
     }
 }
 
-/// The end of a read's log line, saying how many files under the folder titles `under` (all
-/// of them when empty) are only in the cloud, so the person sees none was downloaded.
-pub fn cloud_note(sec: &Section, under: &[String]) -> String {
-    let n = sec.works.iter().filter(|w| w.folder.starts_with(under)).map(|w| w.cloud).sum::<usize>()
-        + sec.unlisted.iter().filter(|u| u.cloud && u.folder.starts_with(under)).count();
+/// The end of a read's log line, saying how many files in the folders at `rels` (paths from the
+/// Section's folder; the whole Section when empty) are only in the cloud, so the person sees none
+/// was downloaded.
+pub fn cloud_note(sec: &Section, rels: &[String]) -> String {
+    let base = Path::new(sec.path.trim_end_matches(std::path::MAIN_SEPARATOR));
+    let dirs: Vec<PathBuf> = rels.iter().map(|r| r.split('/').filter(|x| !x.is_empty()).fold(base.to_path_buf(), |p, x| p.join(x))).collect();
+    let inside = |p: &str| dirs.is_empty() || dirs.iter().any(|d| Path::new(p).starts_with(d));
+    let n = sec.works.iter().flat_map(|w| &w.items).filter(|i| i.cloud && inside(&i.path)).count()
+        + sec.unlisted.iter().filter(|u| u.cloud && inside(&u.path)).count();
     match n {
         0 => String::new(),
         1 => "; 1 file only in the cloud was not read or downloaded".into(),
@@ -1423,24 +1448,21 @@ pub fn scan_folder(cf: &CheckedFolder, drives: &[Drive], cache: Option<&Path>, g
     if !crate::store::named(&path).is_dir() {
         return None;
     }
+    Some(section_of_tree(cf, drive, &path, &tree, cache, gap, kinds))
+}
+
+/// The Section a read of checked folder `cf` makes from its whole folder `tree`, at `path` on
+/// `drive`: its kind (guessed when it has none), its Works and unlisted files (`classify`) and
+/// its empty folders, read now. Saves the Photo dates it read.
+fn section_of_tree(cf: &CheckedFolder, drive: &Drive, path: &Path, tree: &Dir, cache: Option<&Path>, gap: i64, kinds: &Kinds) -> Section {
     let guessed = cf.kind.is_none();
-    let kind = cf.kind.unwrap_or_else(|| guess(&tree));
-    let (mut works, mut unlisted, mut empty) = (vec![], vec![], vec![]);
-    empty_dirs(&tree, "", &mut empty);
-    if kind == Kind::Photos {
-        let mut dates = crate::photos::Dates::load(cache);
-        photos_section(&cf.id(), &tree, &path, &mut dates, gap, kinds, &mut works, &mut unlisted, &never);
-        dates.save();
-    } else {
-        let mut dates = crate::photos::Dates::load(cache.filter(|_| kinds.values().any(|k| *k == Kind::Photos)));
-        let mut ctx = Ctx::new(cf.id(), kind, kinds, &mut works, &mut unlisted);
-        ctx.dates = Some(&mut dates);
-        ctx.gap = gap;
-        walk(&mut ctx, &tree, &path, "", &mut vec![], true);
-        dates.save();
-        sort_works(&mut works);
-    }
-    Some(Section {
+    let kind = cf.kind.unwrap_or_else(|| guess(tree));
+    let mut empty = vec![];
+    empty_dirs(tree, "", &mut empty);
+    let mut dates = dates_for(kind, kinds, cache);
+    let (works, unlisted) = classify(&cf.id(), kind, tree, path, kinds, &mut dates, gap, &never);
+    dates.save();
+    Section {
         id: cf.id(),
         name: cf.shown_name(),
         path: path.to_string_lossy().into(),
@@ -1457,7 +1479,7 @@ pub fn scan_folder(cf: &CheckedFolder, drives: &[Drive], cache: Option<&Path>, g
         whole_tree: true,
         split_from: None,
         links: vec![],
-    })
+    }
 }
 
 /// A checked folder `scan_folder` could not read: its Drive is not connected, or its folder is gone
@@ -1647,101 +1669,91 @@ fn sort_works(works: &mut Vec<Work>) {
     *works = rest;
 }
 
-/// Reads one folder of a Section again, the one the folder column shows as `under` (folder
-/// titles from the Section down), and puts its Works and unlisted files in place of the old ones.
-/// Makes its Works as a whole read would, with the kind it has there (`kind_at`). `None` when the
-/// Drive is not connected, no Work shows where the folder is on disk, or it is a year or month of
-/// a folder with the Folder kind Photos; the caller then reads the whole Section. `cache` and `gap`
-/// are as `scan_folder`'s.
+/// Reads the folders at `rels` (paths from the Section's folder) of Section `sec` again: each is
+/// read from the disk and put in place of its old self in the tree read last time (`tree_of`),
+/// and the whole tree is made into Works in memory (`classify`), so what it makes is what a whole
+/// read makes. A folder gone from the disk leaves the tree; one whose folder above is new to the
+/// tree is read with that folder. The Section keeps the time it was read. `None` when the Drive
+/// is not connected, the catalog holds less than the whole tree or it was read at another path,
+/// a path is the Section's folder itself or not a plain path, or a folder or the drive goes
+/// during the read; the caller then reads the whole Section. A folder takes the name it has on
+/// disk now, its case too. Files outside `rels` keep what was read of them last time (size, date,
+/// only in the cloud): a picture dated then is found in the dates kept, never opened again.
+/// `cache` and `gap` are as `scan_folder`'s.
 #[allow(clippy::too_many_arguments)]
-pub fn scan_under(cf: &CheckedFolder, drives: &[Drive], sec: &Section, under: &[String], kinds: &Kinds, cache: Option<&Path>, gap: i64, progress: &dyn Fn(usize)) -> Option<Section> {
-    // Years and months are no folders on disk.
-    if sec.kind == Kind::Photos {
-        return None;
-    }
+pub fn scan_under(cf: &CheckedFolder, drives: &[Drive], sec: &Section, rels: &[String], kinds: &Kinds, cache: Option<&Path>, gap: i64, progress: &dyn Fn(usize)) -> Option<Section> {
     let drive = drives.iter().find(|d| d.serial == cf.serial)?;
     let root = drives::join_on_drive(drive, &cf.rel);
-    // Each folder title is one folder on disk, so a Work under it holds its real name.
-    let w = sec.works.iter().find(|w| w.folder.len() >= under.len() && w.folder[..under.len()] == *under)?;
-    let rel: Vec<&str> = crate::store::under(place_of(w), &sec.id)?.split('/').take(under.len()).collect();
-    if rel.len() < under.len() {
+    if !sec.whole_tree || sec.path != root.to_string_lossy() || !crate::store::named(&root).is_dir() {
         return None;
     }
-    // Titles drop numbers, so "01 Books" and "Books" are one folder on screen: with more than one
-    // folder on disk under these titles, only a whole read reads them all.
-    let joined = rel.join("/");
-    let other = sec.works.iter().filter(|w| w.folder.len() >= under.len() && w.folder[..under.len()] == *under).any(|w| {
-        crate::store::under(place_of(w), &sec.id).is_some_and(|r| r.split('/').take(under.len()).collect::<Vec<_>>().join("/") != joined)
-    });
-    if other {
+    let mut tree = tree_of(sec);
+    if tree.total() != sec.files {
         return None;
     }
-    let rel = rel.join("/");
-    let path = rel.split('/').fold(root.clone(), |p, x| p.join(x));
-    let prefix = format!("{}/", crate::store::key_in(&sec.id, &rel));
-    // Its Works, and its Events when it is a Photos folder.
-    let me = crate::store::key_in(&sec.id, &rel);
-    let inside = |w: &Work| w.id.starts_with(&prefix) || place_of(w) == me;
-    // The folder above may take this folder's files into its own Works (a book's format folder, a
-    // Work's Code folder), or start to once a Folder kind is gone: only a whole read is exact then.
-    let name = rel.rsplit('/').next().unwrap_or_default().to_lowercase();
-    let taken = sec.works.iter().filter(|w| !inside(w)).flat_map(|w| &w.items).any(|i| Path::new(&i.path).starts_with(&path));
-    if taken || FORMAT_DIRS.contains(&name.as_str()) || EXTRA_DIRS.contains(&name.as_str()) {
-        return None;
+    let unchecked: HashSet<String> = cf.unchecked.iter().cloned().collect();
+    // A folder unticked or split out since the last read is left out, as a read leaves it out.
+    for u in &unchecked {
+        let (up, name) = u.rsplit_once('/').unwrap_or(("", u));
+        if let Some(parent) = node(&mut tree, up) {
+            parent.dirs.retain(|c| c.name != name);
+        }
     }
-    let mut out = sec.clone();
-    let old: Vec<Work> = out.works.iter().filter(|w| inside(w)).cloned().collect();
-    out.works.retain(|w| !inside(w));
-    let gone_unlisted = out.unlisted.len();
-    out.unlisted.retain(|u| !u.rel.starts_with(&format!("{rel}/")));
-    let gone_unlisted = gone_unlisted - out.unlisted.len();
-    let (mut works, mut unlisted) = (vec![], vec![]);
-    out.empty.retain(|e| *e != rel && !e.starts_with(&format!("{rel}/")));
-    if crate::store::named(&path).is_dir() {
-        let unchecked: HashSet<String> = cf.unchecked.iter().cloned().collect();
-        let mut seen = 0;
-        let tree = read_tree(&path, &rel, &unchecked, &mut seen, progress);
-        // Gone during the read, its drive perhaps unplugged: the whole Section is read instead.
-        if !crate::store::named(&path).is_dir() {
+    let left_out = |rel: &str| unchecked.iter().any(|u| rel == u || rel.strip_prefix(u.as_str()).is_some_and(|r| r.starts_with('/')));
+    let on_disk = |rel: &str| rel.split('/').filter(|x| !x.is_empty()).fold(root.clone(), |p, x| p.join(x));
+    let plain = |rel: &str| rel.split('/').all(|x| !x.is_empty() && x != "." && x != ".." && !(cfg!(windows) && x.contains('\\')));
+    let mut seen = 0;
+    for rel in rels {
+        let mut rel = rel.trim_matches('/').to_string();
+        if !rel.is_empty() && !plain(&rel) {
             return None;
         }
-        // The kind above it: `walk` takes the folder's own, if it has one.
-        let above = rel.rsplit_once('/').map_or("", |(up, _)| up);
-        let kind = if above.is_empty() { out.kind } else { kind_at(kinds, out.kind, above) };
-        // Inside a Photos folder no folder is shown: its folder is read again.
-        if kind == Kind::Photos {
-            return None;
-        }
-        let mut dates = crate::photos::Dates::load(cache.filter(|_| kinds.values().any(|k| *k == Kind::Photos)));
-        let mut ctx = Ctx::new(cf.id(), kind, kinds, &mut works, &mut unlisted);
-        ctx.dates = Some(&mut dates);
-        ctx.gap = gap;
-        // The folder keeps its number in its title when the folders beside it did.
-        ctx.keep = under.last().is_some_and(|t| *t != title_of(rel.rsplit('/').next().unwrap_or_default(), false));
-        walk(&mut ctx, &tree, &path, &rel, &mut under.to_vec(), false);
-        dates.save();
-        if tree.total() == 0 {
-            out.empty.push(rel.clone());
-        }
-        empty_dirs(&tree, &rel, &mut out.empty);
-    }
-    let count = |ws: &[Work]| ws.iter().map(|w| w.items.len()).sum::<usize>();
-    out.files = (out.files + count(&works) + unlisted.len()).saturating_sub(count(&old) + gone_unlisted);
-    out.works.extend(works);
-    out.unlisted.extend(unlisted);
-    // A folder above it that lost its last file is empty now.
-    let parts: Vec<&str> = rel.split('/').collect();
-    for n in 1..parts.len() {
-        let up = parts[..n].join("/");
-        let at = up.split('/').fold(root.clone(), |p, x| p.join(x));
-        let holds = |p: &str| Path::new(p).starts_with(&at);
-        if crate::store::named(&at).is_dir() && !out.empty.contains(&up) && !out.works.iter().flat_map(|w| &w.items).any(|i| holds(&i.path)) && !out.unlisted.iter().any(|u| holds(&u.path)) {
-            out.empty.push(up);
+        loop {
+            if rel.is_empty() {
+                return None;
+            }
+            let (up, name) = rel.rsplit_once('/').map_or(("".to_string(), rel.clone()), |(u, n)| (u.to_string(), n.to_string()));
+            let held = crate::store::named(&on_disk(&up)).is_dir() && node(&mut tree, &up).is_some();
+            if !held {
+                rel = up;
+                continue;
+            }
+            // Its name on disk now, which may differ in case where the system sets case aside.
+            let want = crate::store::case(&name);
+            let names: Vec<String> = std::fs::read_dir(crate::store::named(&on_disk(&up))).ok()?.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| crate::store::case(n) == want).collect();
+            let real = names.iter().find(|n| **n == name).or(names.first()).cloned().unwrap_or(name);
+            let rel = join(&up, &real);
+            let path = on_disk(&rel);
+            let fresh = (!left_out(&rel) && crate::store::named(&path).is_dir()).then(|| read_tree(&path, &rel, &unchecked, &mut seen, progress));
+            // Gone during the read, its drive perhaps unplugged: the whole Section is read instead.
+            let still = if fresh.is_some() { &path } else { &on_disk(&up) };
+            if !crate::store::named(still).is_dir() {
+                return None;
+            }
+            let parent = node(&mut tree, &up)?;
+            parent.dirs.retain(|c| crate::store::case(&c.name) != want);
+            if let Some(d) = fresh {
+                parent.dirs.push(d);
+                parent.dirs.sort_by(|a, b| natural(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
+            }
+            break;
         }
     }
-    sort_works(&mut out.works);
-    out.online = true;
+    if !crate::store::named(&root).is_dir() {
+        return None;
+    }
+    let mut out = section_of_tree(cf, drive, &root, &tree, cache, gap, kinds);
+    out.name.clone_from(&sec.name);
+    out.scanned_at = sec.scanned_at;
+    out.split_from.clone_from(&sec.split_from);
+    out.links.clone_from(&sec.links);
     Some(out)
+}
+
+/// The folder at `rel` (a path from the tree's top folder, `""` for the top) in `tree`.
+fn node<'a>(tree: &'a mut Dir, rel: &str) -> Option<&'a mut Dir> {
+    rel.split('/').filter(|x| !x.is_empty()).try_fold(tree, |d, part| d.dirs.iter_mut().find(|c| c.name == part))
 }
 
 /// Sections the compact catalog is tested on (packed.rs): a sample tree read by each kind, with
@@ -1859,15 +1871,20 @@ mod tests {
 
     #[test]
     fn cloud_note_counts_the_files_left_in_the_cloud() {
-        let work = |folder: &[&str], cloud: usize| Work { id: "S/w".into(), title: "w".into(), path: "D:\\S\\w".into(), folder: folder.iter().map(|f| f.to_string()).collect(),
-            is_folder: true, items: vec![], media: vec![], size: 0, added: 0, cloud, year: None, taken: None, event: false, day_only: false };
-        let loose = |folder: &[&str], cloud: bool| Unlisted { name: "x.bin".into(), rel: "x.bin".into(), path: "D:\\S\\x.bin".into(),
+        let at = |rel: &str| Path::new("D:").join("S").join(rel).to_string_lossy().into_owned();
+        // A Work of two files in `folder`, `cloud` of them only in the cloud.
+        let work = |folder: &[&str], cloud: usize| {
+            let items = (0..2).map(|n| item(&F { cloud: n < cloud, path: PathBuf::from(at(&format!("{}/{n}.pdf", folder[0]))), ..photo(&format!("{n}.pdf")) }, format!("{n}.pdf"), Role::Main, String::new())).collect();
+            Work { id: "S/w".into(), title: "w".into(), path: at(&format!("{}/w", folder[0])), folder: folder.iter().map(|f| f.to_string()).collect(),
+                is_folder: true, items, media: vec![], size: 0, added: 0, cloud, year: None, taken: None, event: false, day_only: false }
+        };
+        let loose = |folder: &[&str], cloud: bool| Unlisted { name: "x.bin".into(), rel: format!("{}/x.bin", folder[0]), path: at(&format!("{}/x.bin", folder[0])),
             folder: folder.iter().map(|f| f.to_string()).collect(), reason: Reason::Unknown, size: 1, mtime: 1, cloud, work: None };
-        let mut sec = Section { id: "S".into(), name: "S".into(), path: "D:\\S".into(), drive: "D:".into(), kind: Kind::Books, guessed: false, online: true, gone: false,
+        let mut sec = Section { id: "S".into(), name: "S".into(), path: at(""), drive: "D:".into(), kind: Kind::Books, guessed: false, online: true, gone: false,
             works: vec![work(&["A"], 2), work(&["B"], 0)], files: 4, scanned_at: 0, unlisted: vec![loose(&["B"], true), loose(&["B"], false)], empty: vec![], whole_tree: false, split_from: None, links: vec![] };
         assert_eq!(cloud_note(&sec, &[]), "; 3 files only in the cloud were not read or downloaded");
         assert_eq!(cloud_note(&sec, &["B".to_string()]), "; 1 file only in the cloud was not read or downloaded");
-        sec.works[0].cloud = 0;
+        sec.works[0].items.iter_mut().for_each(|i| i.cloud = false);
         sec.unlisted[0].cloud = false;
         assert_eq!(cloud_note(&sec, &[]), "");
     }
@@ -2487,7 +2504,7 @@ mod tests {
         let cf = CheckedFolder { serial: 1, rel: "S".into(), last_path: String::new(), unchecked: vec![], name: None, split: false, kind: Some(Kind::Collections), drive: None };
         let read = || scan_folder(&cf, std::slice::from_ref(&drive), None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
         let mut sec = read();
-        let under = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let under = |names: &[&str]| vec![names.join("/")];
         std::fs::remove_file(dir.join("Pack/Shelf/Sub/b.pdf")).unwrap();
         sec = scan_under(&cf, std::slice::from_ref(&drive), &sec, &under(&["Pack", "Shelf"]), &Kinds::new(), None, 4 * 3600, &|_| {}).unwrap();
         std::fs::remove_file(dir.join("Top/Mid/Leaf/z.pdf")).unwrap();
@@ -2503,6 +2520,31 @@ mod tests {
             assert_eq!(shape(&preview(&sec, Some(to), None, 4 * 3600).1), shape(&preview(&fresh, Some(to), None, 4 * 3600).1), "{to:?}");
         }
         let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// How long reading one folder of a large Section again takes: `FVH_BIG` names a folder made by
+    /// `scripts/big-folders.sh works`, read as Books (600,000 Works). Prints the times.
+    #[test]
+    #[ignore]
+    fn a_big_section_read_again_in_part() {
+        let big = PathBuf::from(std::env::var("FVH_BIG").unwrap());
+        let drive = Drive { path: big.parent().unwrap().to_string_lossy().into(), label: String::new(), serial: 1, kind: "fixed".into(), free: 0, total: 0, system: false };
+        let cf = CheckedFolder { serial: 1, rel: big.file_name().unwrap().to_string_lossy().into(), last_path: String::new(), unchecked: vec![], name: None, split: false, kind: Some(Kind::Books), drive: None };
+        let ds = std::slice::from_ref(&drive);
+        let t = std::time::Instant::now();
+        let sec = scan_folder(&cf, ds, None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
+        println!("whole read: {} Works in {:.2} s", sec.works.len(), t.elapsed().as_secs_f32());
+        let t = std::time::Instant::now();
+        let tree = tree_of(&sec);
+        println!("tree_of: {:.2} s", t.elapsed().as_secs_f32());
+        let t = std::time::Instant::now();
+        let _ = classify(&sec.id, Kind::Books, &tree, Path::new(&sec.path), &Kinds::new(), &mut crate::photos::Dates::load(None), 4 * 3600, &never);
+        println!("classify: {:.2} s", t.elapsed().as_secs_f32());
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let again = scan_under(&cf, ds, &sec, &["A0001".to_string()], &Kinds::new(), None, 4 * 3600, &|_| {}).unwrap();
+            println!("one folder read again: {} Works in {:.2} s", again.works.len(), t.elapsed().as_secs_f32());
+        }
     }
 
     /// Folder kinds by their folders' paths as written, keyed as `Settings::kinds_in` keys them.
@@ -2565,6 +2607,111 @@ mod tests {
         (top, drive, cf)
     }
 
+    /// Reads the folders at `rels` of `before` again and checks the Section made is the one a
+    /// whole read makes now, but for the time it was read; gives the Section made.
+    fn same_as_whole(cf: &CheckedFolder, ds: &[Drive], before: &Section, rels: &[&str], kinds: &Kinds) -> Section {
+        let rels: Vec<String> = rels.iter().map(|r| r.to_string()).collect();
+        let part = scan_under(cf, ds, before, &rels, kinds, None, 4 * 3600, &|_| {}).expect("read in part");
+        let whole = scan_folder(cf, ds, None, 4 * 3600, kinds, &|_| {}).unwrap();
+        assert_eq!(Section { scanned_at: 0, ..part.clone() }, Section { scanned_at: 0, ..whole }, "{rels:?}");
+        assert_eq!(part.scanned_at, before.scanned_at, "a read in part keeps the time");
+        part
+    }
+
+    /// A Photos Section's folder read again, after a camera upload, a new folder, a folder gone or
+    /// a book added to its folder of another kind, makes what a whole read makes.
+    #[test]
+    fn a_photos_section_is_read_again_in_part() {
+        let (top, drive, mut cf) = section_of("photos-part-test", &["Camera/IMG_20240301_101500.jpg", "Camera/IMG_20240301_101800.jpg",
+            "Trip/IMG_20240502_090000.jpg", "Trip/notes.txt", "Books/Glass.epub", "Not needed/IMG_20240101_000000.jpg"]);
+        cf.kind = Some(Kind::Photos);
+        let ds = std::slice::from_ref(&drive);
+        let kinds = kinds_of([("Books", Kind::Books)]);
+        let mut sec = scan_folder(&cf, ds, None, 4 * 3600, &kinds, &|_| {}).unwrap();
+        let add = |f: &str| {
+            let p = top.join("S").join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        };
+        add("Camera/IMG_20240301_102000.jpg");
+        add("Camera/IMG_20240710_120000.jpg");
+        sec = same_as_whole(&cf, ds, &sec, &["Camera"], &kinds);
+        assert!(sec.works.iter().any(|w| w.event && w.items.len() == 3), "the upload joined its Event");
+        add("Camera/New/IMG_20240801_120000.jpg");
+        sec = same_as_whole(&cf, ds, &sec, &["Camera/New"], &kinds);
+        add("Camera/A/B/IMG_20240901_120000.jpg");
+        sec = same_as_whole(&cf, ds, &sec, &["Camera/A/B"], &kinds);
+        add("Books/Fox.epub");
+        sec = same_as_whole(&cf, ds, &sec, &["Books"], &kinds);
+        add("Not needed/IMG_20240102_000000.jpg");
+        sec = same_as_whole(&cf, ds, &sec, &["Not needed"], &kinds);
+        std::fs::remove_dir_all(top.join("S/Trip")).unwrap();
+        same_as_whole(&cf, ds, &sec, &["Trip"], &kinds);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// Only the folders asked for are read: a change in another folder waits for its own read.
+    /// The Section's folder itself, a catalog that holds less than the whole tree, or one read at
+    /// another path, is left to a whole read.
+    #[test]
+    fn only_the_folders_asked_for_are_read() {
+        let (top, drive, mut cf) = section_of("part-only-test", &["Camera/IMG_20240301_101500.jpg", "Trip/IMG_20240502_090000.jpg"]);
+        cf.kind = None;
+        let ds = std::slice::from_ref(&drive);
+        let sec = scan_folder(&cf, ds, None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
+        std::fs::write(top.join("S/Camera/IMG_20240301_102000.jpg"), b"x").unwrap();
+        std::fs::write(top.join("S/Trip/IMG_20240503_090000.jpg"), b"x").unwrap();
+        let read = |sec: &Section, rels: &[&str]| scan_under(&cf, ds, sec, &rels.iter().map(|r| r.to_string()).collect::<Vec<_>>(), &Kinds::new(), None, 4 * 3600, &|_| {});
+        let part = read(&sec, &["Camera"]).unwrap();
+        let has = |s: &Section, name: &str| s.works.iter().flat_map(|w| &w.items).any(|i| i.path.ends_with(name));
+        assert!(has(&part, "IMG_20240301_102000.jpg") && !has(&part, "IMG_20240503_090000.jpg"));
+        same_as_whole(&cf, ds, &part, &["Trip"], &Kinds::new());
+        assert!(read(&sec, &[""]).is_none(), "the Section's folder");
+        assert!(read(&Section { whole_tree: false, ..sec.clone() }, &["Camera"]).is_none(), "an older catalog");
+        assert!(read(&Section { path: "elsewhere".into(), ..sec.clone() }, &["Camera"]).is_none(), "another path");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// A read in part leaves out a folder unticked or split out since the last read, keeps empty
+    /// folders, hides a 360 camera's preview beside its video, and refuses a path that is not a
+    /// plain path, as a whole read does.
+    #[test]
+    fn a_read_in_part_keeps_what_a_read_leaves_out() {
+        let (top, drive, cf) = section_of("part-more-test", &["A/a.pdf", "Split/b.pdf", "Cam/VID_20210304_070809_00_003.insv", "Cam/LRV_20210304_070809_01_003.lrv", "Other/c.pdf"]);
+        std::fs::create_dir_all(top.join("S/Empty/Inner")).unwrap();
+        let ds = std::slice::from_ref(&drive);
+        let sec = scan_folder(&cf, ds, None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
+        let split = CheckedFolder { unchecked: vec!["Split".into()], ..cf.clone() };
+        std::fs::write(top.join("S/A/d.pdf"), b"x").unwrap();
+        let sec = same_as_whole(&split, ds, &sec, &["A"], &Kinds::new());
+        assert!(!sec.works.iter().any(|w| w.path.contains("Split")), "Split is left out");
+        std::fs::create_dir_all(top.join("S/Other/New Empty")).unwrap();
+        let sec = same_as_whole(&split, ds, &sec, &["Other"], &Kinds::new());
+        assert!(sec.empty.contains(&"Other/New Empty".to_string()) && sec.empty.contains(&"Empty/Inner".to_string()));
+        std::fs::write(top.join("S/Cam/VID_20210304_080000_00_004.insv"), b"x").unwrap();
+        std::fs::write(top.join("S/Cam/LRV_20210304_080000_01_004.lrv"), b"x").unwrap();
+        let sec = same_as_whole(&split, ds, &sec, &["Cam"], &Kinds::new());
+        assert_eq!(sec.unlisted.iter().filter(|u| u.name.ends_with(".lrv")).count(), 2, "previews stay unlisted");
+        for bad in ["../S", "A/./x", "A//x"] {
+            assert!(scan_under(&split, ds, &sec, &[bad.to_string()], &Kinds::new(), None, 4 * 3600, &|_| {}).is_none(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    /// Where the system sets case aside, a folder renamed only in case takes its new name when it
+    /// is read again by its old one, as a whole read gives it.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_read_in_part_takes_the_case_on_disk() {
+        let (top, drive, cf) = section_of("part-case-test", &["books/a.pdf", "Other/b.pdf"]);
+        let ds = std::slice::from_ref(&drive);
+        let sec = scan_folder(&cf, ds, None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
+        std::fs::rename(top.join("S/books"), top.join("S/Books")).unwrap();
+        let sec = same_as_whole(&cf, ds, &sec, &["books"], &Kinds::new());
+        assert!(sec.works.iter().any(|w| w.path.contains("Books")));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
     /// A whole drive as a Section: its loose files are Works, and a Work in a folder on it
     /// has the id it has when only that folder is ticked, so Marks stay either way. Reading one
     /// of its folders again works as in any Section.
@@ -2582,7 +2729,7 @@ mod tests {
         for id in ids(&part) {
             assert!(ids(&all).contains(&id), "{id} is in the folder's Section, not the drive's: {:?}", ids(&all));
         }
-        let under = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let under = |names: &[&str]| vec![names.join("/")];
         std::fs::remove_file(top.join("S/Pack/Sub/b.pdf")).unwrap();
         let again = scan_under(&whole, ds, &all, &under(&["S", "Pack"]), &Kinds::new(), None, 4 * 3600, &|_| {}).unwrap();
         assert_eq!(shape(&again.works), shape(&read(&whole).works));
@@ -2653,24 +2800,29 @@ mod tests {
         // Back to Same as: one folder read again under a folder that keeps its kind.
         let mut less = mixed_kinds();
         less.remove("media/books");
-        let back = scan_under(&cf, ds, &read, &["Media".to_string(), "Books".to_string()], &less, None, 4 * 3600, &|_| {}).unwrap();
+        let back = scan_under(&cf, ds, &read, &["Media/Books".to_string()], &less, None, 4 * 3600, &|_| {}).unwrap();
         assert_eq!(shape(&back.works), shape(&scan_folder(&cf, ds, None, 4 * 3600, &less, &|_| {}).unwrap().works));
         let _ = std::fs::remove_dir_all(&top);
     }
 
     /// A format folder at the top of a Books Section is taken into the books beside it: setting a
-    /// kind inside it, and putting it back, read the whole Section, so no card is made twice.
+    /// kind inside it, and putting it back, read only it again and make what a whole read makes,
+    /// so no card is made twice.
     #[test]
-    fn reading_a_format_folder_again_is_a_whole_read() {
+    fn reading_a_format_folder_again_makes_what_a_read_would() {
         let (top, drive, mut cf) = section_of("folder-kind-format-test", &["Glass.epub", "pdf/Glass.pdf", "pdf/sub/Fox.pdf", "pdf/sub/Fox.epub", "Other/Night.pdf"]);
         cf.kind = Some(Kind::Books);
         let ds = std::slice::from_ref(&drive);
         let sec = scan_folder(&cf, ds, None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
         let kinds = kinds_of([("pdf/sub", Kind::Files)]);
-        assert!(scan_under(&cf, ds, &sec, &["pdf".to_string()], &kinds, None, 4 * 3600, &|_| {}).is_none(), "its files are in a book outside it");
-        let with = scan_folder(&cf, ds, None, 4 * 3600, &kinds, &|_| {}).unwrap();
-        assert!(scan_under(&cf, ds, &with, &["pdf".to_string()], &Kinds::new(), None, 4 * 3600, &|_| {}).is_none(), "putting it back joins it to the books again");
-        assert!(scan_under(&cf, ds, &sec, &["Other".to_string()], &Kinds::new(), None, 4 * 3600, &|_| {}).is_some(), "any other folder is read alone");
+        let with = same_as_whole(&cf, ds, &sec, &["pdf"], &kinds);
+        same_as_whole(&cf, ds, &with, &["pdf"], &Kinds::new());
+        let glass = |s: &Section| s.works.iter().find(|w| w.title == "Glass").map(|w| w.items.len());
+        assert_eq!(glass(&sec), Some(2));
+        std::fs::remove_file(top.join("S/pdf/Glass.pdf")).unwrap();
+        let less = same_as_whole(&cf, ds, &sec, &["pdf"], &Kinds::new());
+        assert_eq!(glass(&less), Some(1), "the book beside it lost its PDF");
+        same_as_whole(&cf, ds, &less, &["Other"], &Kinds::new());
         let _ = std::fs::remove_dir_all(&top);
     }
 
@@ -2711,13 +2863,13 @@ mod tests {
         assert!(exact);
         assert_eq!(shape(&dry), shape(&sec.works));
         let s = |x: &[&str]| x.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        for under in [s(&["Data"]), s(&["Data", "Phone"])] {
+        for under in [s(&["Data"]), s(&["Data/Phone"])] {
             let again = scan_under(&cf, ds, &sec, &under, &kinds, None, 4 * 3600, &|_| {}).unwrap();
             assert_eq!(shape(&again.works), shape(&sec.works), "{under:?}");
             assert_eq!(again.files, sec.files);
         }
         assert_eq!(shape(&scan_under(&cf, ds, &before, &s(&["Data"]), &kinds, None, 4 * 3600, &|_| {}).unwrap().works), shape(&sec.works), "made a Photos folder");
-        assert!(scan_under(&cf, ds, &sec, &s(&["Data", "Phone", "2024"]), &kinds, None, 4 * 3600, &|_| {}).is_none(), "a year is no folder");
+        assert_eq!(scan_under(&cf, ds, &sec, &s(&["Data/Phone/2024"]), &kinds, None, 4 * 3600, &|_| {}).unwrap().works, sec.works, "a year is no folder: nothing changes");
         let _ = std::fs::remove_dir_all(&top);
     }
 
@@ -2740,8 +2892,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&top);
     }
 
-    /// Two folders whose titles are one ("01 Books" and "Books") are read again together, by a
-    /// whole read, and each takes its Folder kind.
+    /// Two folders whose titles are one ("01 Books" and "Books") are read again together, each
+    /// by its own path, and each takes its Folder kind.
     #[test]
     fn folders_sharing_a_title_are_read_again_together() {
         let (top, drive, cf) = section_of("folder-kind-title-test", &["01 Books/Glass.epub", "01 Books/pdf/Glass.pdf", "Books/Fox.epub", "Books/pdf/Fox.pdf", "Other/a.pdf"]);
@@ -2749,8 +2901,7 @@ mod tests {
         let sec = scan_folder(&cf, ds, None, 4 * 3600, &Kinds::new(), &|_| {}).unwrap();
         assert!(sec.works.iter().filter(|w| w.folder.first().map(String::as_str) == Some("Books")).count() >= 4, "both show under one title");
         let kinds = kinds_of([("01 Books", Kind::Books), ("Books", Kind::Books)]);
-        assert!(scan_under(&cf, ds, &sec, &["Books".to_string()], &kinds, None, 4 * 3600, &|_| {}).is_none(), "two folders on disk: a whole read");
-        let read = scan_folder(&cf, ds, None, 4 * 3600, &kinds, &|_| {}).unwrap();
+        let read = same_as_whole(&cf, ds, &sec, &["01 Books", "Books"], &kinds);
         let mut ids: Vec<&str> = read.works.iter().map(|w| w.id.trim_start_matches("00000001:S/")).collect();
         ids.sort();
         assert_eq!(ids, ["01 Books/Glass", "Books/Fox", "Other/a"], "each folder is read as Books");

@@ -203,8 +203,8 @@ impl Keeper {
         Ok((c, s))
     }
 
-    /// Reads every checked folder again, or only Section `only`, or only its folder `under` (folder
-    /// titles from the Section down). A Section on a Drive that is not connected keeps what was read
+    /// Reads every checked folder again, or only Section `only`, or only its folders at `under`
+    /// (paths from the Section's folder, `scan::scan_under`). A Section on a Drive that is not connected keeps what was read
     /// last time, shown as offline. A read asked for while another runs or waits waits its turn,
     /// first come first served; one asked for as another still waiting (the same Section and
     /// folder) joins it and gives what it gives. Blocking: it can take minutes.
@@ -276,7 +276,7 @@ impl Keeper {
             };
             if let Some(sec) = part {
                 let u = under.as_deref().unwrap_or_default();
-                log::info!("read {} again in {}: {} Works in {:.1} s{}", u.join(" / "), sec.path, sec.works.len(), started.elapsed().as_secs_f32(), scan::cloud_note(&sec, u));
+                log::info!("read {} again in {}: {} Works in {:.1} s{}", u.join(", "), sec.path, sec.works.len(), started.elapsed().as_secs_f32(), scan::cloud_note(&sec, u));
                 sections.push(sec);
                 continue;
             }

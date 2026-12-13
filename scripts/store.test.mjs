@@ -50,6 +50,21 @@ test('the first load asks for every Section in parts; a load with nothing change
   assert.deepEqual(told, ['catalog', 'catalog'])
 })
 
+test('a read of the folder under some titles asks the core for its paths on disk', async () => {
+  const { api, store } = setup()
+  await store.load()
+  const home = store.catalog.sections[0]
+  const w = home.works.find(w => w.folder.length)
+  assert.ok(w, 'a Work in a folder')
+  const rel = w.id.slice(home.id.length).replace(/^\//, '')
+  await store.read(home.id, w.folder.slice(0, 1))
+  assert.deepEqual(api.readUnder.at(-1), [rel.split('/')[0]])
+  await store.read(home.id, ['No such folder'])
+  assert.equal(api.readUnder.at(-1), null, 'none found: the whole Section')
+  await store.read(home.id, [])
+  assert.equal(api.readUnder.at(-1), null)
+})
+
 test('one Section changed by a read sends that Section only', async () => {
   const { api, store } = setup()
   await store.load()

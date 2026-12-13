@@ -6,6 +6,7 @@
 // window mirrors it in `store.svelte.ts`.
 import type { Catalog, Marks, Section, Thumb, Thumbs, Unlisted, Work } from './model'
 import { sectionOf, unpack, unpackUnlisted, type CUnlisted, type CWork, type Head, type Heads } from './packed'
+import { relsOf } from './rels'
 
 /** The core's commands the store calls (src-tauri/src/lib.rs). */
 export interface CatalogApi {
@@ -15,7 +16,8 @@ export interface CatalogApi {
   catalogPart(stamp: number, id: string, from: number): Promise<CWork[]>
   /** Section `id`'s unlisted files from `from`, packed; refused as `catalogPart` is. */
   catalogUnlisted(stamp: number, id: string, from: number): Promise<CUnlisted[]>
-  /** Reads every checked folder again, or Section `only`, or its folder `under`; the heads after. */
+  /** Reads every checked folder again, or Section `only`, or its folders at `under` (paths from
+   * its folder, scan.rs `scan_under`); the heads after. */
   scan(only: string | null, under: string[] | null): Promise<Heads>
   forgetFolder(id: string): Promise<Heads>
   renameSection(id: string, name: string | null): Promise<Heads>
@@ -68,8 +70,14 @@ export class CatalogStore {
 
   /** Takes the catalog as the core holds it: at the start, and when another window changed it. */
   async load() { return this.apply(await this.api.catalog()) }
-  /** Reads every checked folder again, or one Section or one folder of it. */
-  async read(only: string | null = null, under: string[] | null = null) { return this.apply(await this.api.scan(only, under)) }
+  /** Reads every checked folder again, or one Section or the folder shown under titles `under`:
+   * the core reads the folders on disk those titles stand for (`relsOf`), all of the Section
+   * when it finds none. */
+  async read(only: string | null = null, under: string[] | null = null) {
+    const home = only === null ? undefined : this.catalog.sections.find(s => s.id === only)
+    const rels = home && under?.length ? relsOf(home, under) : null
+    return this.apply(await this.api.scan(only, rels?.length ? rels : null))
+  }
   async forget(id: string) { return this.apply(await this.api.forgetFolder(id)) }
   async rename(id: string, name: string | null) { return this.apply(await this.api.renameSection(id, name)) }
 

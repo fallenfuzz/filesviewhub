@@ -282,8 +282,9 @@ struct Progress {
     files: usize,
 }
 
-/// Reads every checked folder again, or only the Section `only`, or only its folder `under`
-/// (folder titles from the Section down), after any read asked for before it.
+/// Reads every checked folder again, or only the Section `only`, or only its folders at `under`
+/// (paths from the Section's folder; the page finds them from the titles shown, `rels.ts`),
+/// after any read asked for before it.
 #[tauri::command]
 async fn scan(app: AppHandle, only: Option<String>, under: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
     let keeper = app.state::<AppState>().keeper.clone();

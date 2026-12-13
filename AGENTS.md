@@ -62,7 +62,7 @@ Linux ships as an AppImage.
 - `src-tauri/src/` (Rust core): `drives.rs` drives and the folder tree; `scan.rs` Sections and
   Works by kind (a Photos folder's Events too, a Photos Section's folders of other kinds, the links
   to Split-out Sections, and the kinds offered for its folders), the unlisted files and the kind
-  preview; `photos.rs` Photo dates and Events; `shots.rs` Review's Copies, Similar shots and Best
+  preview (one kind dispatch, `classify`); `photos.rs` Photo dates and Events; `shots.rs` Review's Copies, Similar shots and Best
   one, the Junk label (`decisions/2026/10/21/junk-alone-never-waits-for-review.md`) and the move
   scripts; `moves.rs` Review's move and its Undo
   (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`); `store.rs` data
@@ -73,7 +73,7 @@ Linux ships as an AppImage.
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
   `programs.rs` the program each type opens in; `logs.rs` the logs Settings, Log reads, the log plugin's
-  setup and the logger that holds what is logged before the log starts; `keeper.rs` the
+  setup and the early logger; `keeper.rs` the
   catalog, the settings and every change to the catalog; `lib.rs` commands.
 - `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the
   catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); Section changes and their Undo in `lib/changes.ts`; the view levels of each kind and the views built in `lib/views.ts`; the
