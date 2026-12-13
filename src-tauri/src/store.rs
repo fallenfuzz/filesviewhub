@@ -648,7 +648,9 @@ fn load_noting<T: DeserializeOwned + Default>(path: &Path, data: &Path) -> T {
     match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => {
-            let aside = path.with_extension("json.damaged");
+            // A file set aside before is never replaced: it may be the one that still holds the Marks.
+            let first = path.with_extension("json.damaged");
+            let aside = (2..).map(|n| path.with_extension(format!("json.{n}.damaged"))).find(|p| !p.exists()).filter(|_| first.exists()).unwrap_or(first);
             match std::fs::rename(path, &aside) {
                 Ok(()) => log::warn!("{} could not be read ({e}); set aside as {}", path.display(), aside.display()),
                 Err(r) => log::warn!("{} could not be read ({e}), nor set aside as {} ({r})", path.display(), aside.display()),
@@ -928,6 +930,11 @@ mod tests {
         assert!(m.marks.is_empty());
         assert!(data.join("aside-marks.json.damaged").exists() && !data.join("aside-marks.json").exists());
         assert!(data.join("Cache").join("aside-index.json.damaged").exists());
+        // Damaged again: the first file set aside stays as it was.
+        std::fs::write(data.join("aside-marks.json"), "{second").unwrap();
+        let _: Marks = load_noting(&data.join("aside-marks.json"), &data);
+        assert_eq!(std::fs::read_to_string(data.join("aside-marks.json.damaged")).unwrap(), "{not json");
+        assert_eq!(std::fs::read_to_string(data.join("aside-marks.json.2.damaged")).unwrap(), "{second");
         let named = take_set_aside();
         assert!(named.contains(&"aside-marks.json".to_string()), "{named:?}");
         assert!(!named.contains(&"aside-index.json".to_string()), "{named:?}");
