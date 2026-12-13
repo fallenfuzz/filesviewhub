@@ -23,8 +23,9 @@ pub trait Workers: Send + Sync {
     fn progress(&self, section: &str, files: usize);
     /// Folders whose Folder kind was dropped by a read, as `Settings::drop_lost_kinds` gives them.
     fn kinds_lost(&self, lost: Vec<(String, String)>);
-    /// The catalog's Works changed: plan the thumbnails, details and shots again.
-    fn changed(&self, catalog: &Catalog);
+    /// The catalog's Works changed: plan the thumbnails, details and shots again for Sections
+    /// `only` (the Sections read, those whose connection changed), or for every Section.
+    fn changed(&self, catalog: &Catalog, only: Option<&[String]>);
 }
 
 /// The drives connected now.
@@ -254,6 +255,8 @@ impl Keeper {
         let cache = self.workers.cache();
         let ds = (self.drives)();
         let mut sections = vec![];
+        // The Sections this read reads; the others are kept as they were.
+        let mut read = vec![];
         let mine = [store::real(&self.data), store::real(&cache)];
         for (cf, kinds) in folders.iter().zip(&kinds) {
             let cf = &own_folders_left_out(cf, &ds, &mine);
@@ -261,6 +264,7 @@ impl Keeper {
                 sections.push(prev.clone());
                 continue;
             }
+            read.push(cf.id());
             let name = cf.shown_name();
             self.workers.progress(&name, 0);
             let started = std::time::Instant::now();
@@ -336,7 +340,7 @@ impl Keeper {
         if !lost.is_empty() {
             self.workers.kinds_lost(lost);
         }
-        self.workers.changed(&cat);
+        self.workers.changed(&cat, Some(&read));
         Ok(())
     }
 
@@ -366,7 +370,7 @@ impl Keeper {
             self.save_catalog(&c)?;
             (away, c.clone())
         };
-        self.workers.changed(&cat.1);
+        self.workers.changed(&cat.1, Some(&cat.0));
         Ok(cat.0)
     }
 
@@ -452,7 +456,7 @@ impl Keeper {
     /// Tells the workers the catalog as it is: at start, and after the cache moved.
     pub fn replan(&self) {
         let cat = self.lock_catalog().clone();
-        self.workers.changed(&cat);
+        self.workers.changed(&cat, None);
     }
 }
 
@@ -554,6 +558,8 @@ mod tests {
         cache: PathBuf,
         progress: Mutex<Vec<String>>,
         changed: Mutex<Vec<usize>>,
+        /// The Sections each change named, None for all.
+        planned: Mutex<Vec<Option<Vec<String>>>>,
         lost: Mutex<Vec<(String, String)>>,
         /// The Section whose first progress waits until `open`.
         hold: Mutex<Option<String>>,
@@ -602,8 +608,9 @@ mod tests {
         fn kinds_lost(&self, lost: Vec<(String, String)>) {
             self.0.lost.lock().unwrap().extend(lost);
         }
-        fn changed(&self, catalog: &Catalog) {
+        fn changed(&self, catalog: &Catalog, only: Option<&[String]>) {
             self.0.changed.lock().unwrap().push(catalog.sections.len());
+            self.0.planned.lock().unwrap().push(only.map(<[String]>::to_vec));
         }
     }
 
@@ -888,7 +895,7 @@ mod tests {
         p.file(1, "Books/Dune/Dune.pdf");
         p.file(1, "Comics/Watchmen/Watchmen.pdf");
         let root = PathBuf::from(&d.path);
-        let (k, _) = keeper(&p, vec![folder(1, "Books", &root), folder(1, "Comics", &root)], Arc::new(Mutex::new(vec![d])));
+        let (k, told) = keeper(&p, vec![folder(1, "Books", &root), folder(1, "Comics", &root)], Arc::new(Mutex::new(vec![d])));
         let stamps = |k: &Keeper| k.with_section_stamps(|c, st| c.sections.iter().map(|s| st.get(&s.id).copied().unwrap_or(0)).collect::<Vec<_>>());
         k.read(None, None).unwrap();
         let first = stamps(&k);
@@ -905,6 +912,10 @@ mod tests {
         let third = stamps(&k);
         assert!(third[0] > second[0]);
         assert_eq!(third[1], second[1], "Comics was not read");
+        // The workers plan again the Sections read, and only those.
+        let planned = told.planned.lock().unwrap().clone();
+        assert_eq!(planned.first(), Some(&Some(vec!["00000001:Books".to_string(), "00000001:Comics".to_string()])));
+        assert_eq!(planned.last(), Some(&Some(vec!["00000001:Books".to_string()])));
         assert_eq!(k.with_section_at("00000001:Books", third[0], |c| c.sections.len()), Some(2));
         assert_eq!(k.with_section_at("00000001:Books", second[0], |_| ()), None, "an older stamp");
         assert_eq!(k.with_section_at("00000001:None", 0, |_| ()), None, "no such Section");

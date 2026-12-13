@@ -67,7 +67,8 @@ Linux ships as an AppImage.
   scripts; `moves.rs` Review's move and its Undo
   (`decisions/2026/10/09/review-moves-set-aside-photos-itself-with-undo.md`); `store.rs` data
   files; `packed.rs` the catalog file's compact form (version 3) and the parts of its Works and
-  unlisted files the page is sent; `thumbs.rs` thumbnails; `details.rs` lengths and
+  unlisted files the page is sent; `queue.rs` the Job
+  queue; `thumbs.rs` thumbnails; `details.rs` lengths and
   page counts; `covers.rs` covers stored inside books and Office files; `pdf.rs` the PDFium child
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
@@ -128,7 +129,7 @@ menus, a command bar. Where it departs from the earlier catalog page on purpose:
   `.scratch/check.log`. From WSL, `--windows` (or a Windows npm install) runs them on Windows;
   `--linux` in the Linux build folder. `scripts/pre-push.sh` is the pre-push hook, with its install
   line. `npm test` includes `scripts/docs.test.mjs`, which fails on a file name or a
-  decision record in this file, `README.md`, `CONTRIBUTING.md` or `docs/` that does not resolve, and once this file passes its size budget (`AGENTS_MD_BUDGET` there); `scripts/budgets.test.mjs` caps the other docs and the source files.
+  decision record in this file, `README.md`, `CONTRIBUTING.md` or `docs/` that does not resolve, or once this file is over `AGENTS_MD_BUDGET`; `scripts/budgets.test.mjs` caps the other docs and source files.
 - By hand: `node scripts/dev.mjs run [data folder]` (Windows) starts the dev app with DevTools on
   9222; `scripts/smoke.mjs` fails on an error, `scripts/devtools-shot.mjs` takes a screenshot. A
   visible change is looked at in the running app.

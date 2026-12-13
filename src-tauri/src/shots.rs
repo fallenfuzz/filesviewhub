@@ -6,15 +6,16 @@
 //! shot several times) with the Best one of each, and Junk. A clip is never measured or
 //! suggested. A cloud-only file is never opened (`decisions/2026/10/05/checked-folders-on-any-drive.md`). No AI: plain arithmetic on pixels.
 
+use crate::queue::{Plan, Queue, Worker};
 use crate::scan::{class_of, Catalog, Class, Item, Section, Work};
 use crate::thumbs::Thumbs;
 use crate::tools::Fail;
 use image::{DynamicImage, GenericImageView};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 /// Tiles per side for "sharp where the detail is".
@@ -492,165 +493,109 @@ fn resaved<'a>(pics: &[(&'a Item, Shot)], set_of: &HashMap<&str, String>) -> Vec
     groups.into_values().filter(|g| g.len() > 1).collect()
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct Index {
-    v: u32,
-    files: HashMap<String, Shot>,
-}
-
-struct Job {
-    key: String,
-    path: String,
-}
-
-struct Inner {
-    index: Index,
-    keys: HashMap<String, String>,
-    todo: VecDeque<Job>,
-    /// Pictures read since the last `shots` event.
-    news: bool,
-    dirty: bool,
-    saved: Instant,
-}
+/// The Job queue's worker for Review's measures: a job is a picture's key, by its path.
+struct Measures;
 
 /// Reads and measures the pictures of every Photos Section in the background.
 pub struct Shots {
-    thumbs: Arc<Thumbs>,
-    inner: Mutex<Inner>,
-    wake: Condvar,
+    q: Arc<Queue<Measures>>,
 }
 
 fn key_of(i: &Item) -> String {
     format!("{}|{}|{}", i.path, i.size, i.mtime)
 }
 
-fn index_file(dir: &Path) -> std::path::PathBuf {
-    dir.join("photo-shots.json")
+impl Worker for Measures {
+    type Entry = Shot;
+    type Job = String;
+    type Shown = ();
+    type Out = ();
+    /// The pictures left to read.
+    type Batch = usize;
+    const FILE: &'static str = "photo-shots.json";
+    const NAME: &'static str = "photos for Review";
+    const SEND: Duration = Duration::from_millis(2000);
+    const SAVE: Duration = Duration::from_secs(20);
+
+    fn threads(&self) -> usize {
+        std::thread::available_parallelism().map_or(2, |n| (n.get() / 3).clamp(1, 4))
+    }
+
+    /// Every picture of an Event (a Photos Section's, or a Photos folder's) that is on this PC.
+    fn plan(&self, sec: &Section, files: &HashMap<String, Shot>, plan: &mut Plan<Self>) {
+        for w in &sec.works {
+            for i in w.items.iter().filter(|i| is_picture(i)) {
+                let key = key_of(i);
+                // A picture measured before `tiny` existed is read again once.
+                if w.event && !i.cloud && sec.online && !files.get(&key).is_some_and(|s| s.w == 0 || !s.tiny.is_empty()) {
+                    plan.job(i.path.clone(), key.clone());
+                }
+                // A picture still read into some card keeps its measure, so a folder's kind changed
+                // away from Photos and back (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`) is not read again.
+                plan.uses(key);
+            }
+        }
+    }
+
+    fn same(now: &String, taken: &String) -> bool {
+        now == taken
+    }
+
+    fn run(&self, q: &Queue<Self>, path: &str, key: &String) -> Option<()> {
+        let got = if crate::scan::now_cloud(path) { Err(Fail::Retry("only in the cloud now".into())) } else { read(Path::new(path)) };
+        match got {
+            Ok(s) => {
+                q.put(key.clone(), s);
+                Some(())
+            }
+            Err(Fail::Bad(e)) => {
+                log::warn!("cannot read {path} for Review: {e}");
+                None
+            }
+            Err(Fail::Retry(_)) => None,
+        }
+    }
+
+    fn batch(&self, done: Vec<()>, left: usize, _left_changed: bool) -> Option<usize> {
+        (!done.is_empty()).then_some(left)
+    }
 }
 
 impl Shots {
     pub fn new(thumbs: Arc<Thumbs>) -> Arc<Shots> {
-        let index = Self::load(&thumbs.dir());
-        Arc::new(Shots {
-            thumbs,
-            inner: Mutex::new(Inner { index, keys: HashMap::new(), todo: VecDeque::new(), news: false, dirty: false, saved: Instant::now() }),
-            wake: Condvar::new(),
-        })
-    }
-
-    fn load(dir: &Path) -> Index {
-        let i: Index = crate::store::load(&index_file(dir));
-        if i.v == 1 { i } else { Index { v: 1, files: HashMap::new() } }
+        Arc::new(Shots { q: Queue::new(Measures, thumbs.cache()) })
     }
 
     /// Reads the index again after the cache moved.
     pub fn reload(&self) {
-        self.inner.lock().unwrap().index = Self::load(&self.thumbs.dir());
+        self.q.reload();
     }
 
-    pub fn start(self: &Arc<Self>, app: AppHandle) {
-        let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 3).clamp(1, 4));
-        for _ in 0..threads {
-            let t = self.clone();
-            std::thread::spawn(move || t.work());
-        }
-        let t = self.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(2000));
-            let (news, left, save) = {
-                let mut g = t.inner.lock().unwrap();
-                let save = g.dirty && (g.todo.is_empty() || g.saved.elapsed() > Duration::from_secs(20));
-                (std::mem::take(&mut g.news), g.todo.len(), save)
-            };
-            if news {
-                let _ = app.emit("shots", left);
-            }
-            if save {
-                t.save();
-            }
+    pub fn start(&self, app: AppHandle) {
+        self.q.start(move |left| {
+            let _ = app.emit("shots", left);
         });
     }
 
     pub fn save(&self) {
-        let text = {
-            let mut g = self.inner.lock().unwrap();
-            g.dirty = false;
-            g.saved = Instant::now();
-            serde_json::to_string(&g.index)
-        };
-        if let Ok(text) = text {
-            let f = index_file(&self.thumbs.dir());
-            let tmp = f.with_extension("json.tmp");
-            let dir = f.parent().map(Path::to_path_buf).unwrap_or_default();
-            if std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &f)).is_err() {
-                log::warn!("could not save {}", f.display());
-            }
-        }
+        self.q.save();
     }
 
-    /// Plans what to read for the catalog: every picture of an Event (a Photos Section's, or a
-    /// Photos folder's) that is on this PC.
-    pub fn plan(&self, cat: &Catalog) {
-        {
-            let mut g = self.inner.lock().unwrap();
-            let g = &mut *g;
-            g.todo.clear();
-            g.keys.clear();
-            for s in &cat.sections {
-                for i in s.works.iter().filter(|w| w.event).flat_map(|w| &w.items).filter(|i| is_picture(i) && !i.cloud) {
-                    let key = key_of(i);
-                    // A picture measured before `tiny` existed is read again once.
-                    if s.online && !g.index.files.get(&key).is_some_and(|s| s.w == 0 || !s.tiny.is_empty()) {
-                        g.todo.push_back(Job { key: key.clone(), path: i.path.clone() });
-                    }
-                    g.keys.insert(i.path.clone(), key);
-                }
-            }
-            // A picture still read into some card keeps its measure, so a folder's kind changed
-            // away from Photos and back (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`) is not read again.
-            let before = g.index.files.len();
-            let used: std::collections::HashSet<String> = cat.sections.iter().flat_map(|s| &s.works).flat_map(|w| &w.items).filter(|i| is_picture(i)).map(key_of).collect();
-            g.index.files.retain(|k, _| used.contains(k));
-            g.dirty |= g.index.files.len() != before;
-            log::info!("photos for Review: {} measured, {} to read", g.index.files.len(), g.todo.len());
-        }
-        self.wake.notify_all();
+    /// Plans what to read for Sections `only`, or the whole catalog.
+    pub fn plan(&self, cat: &Catalog, only: Option<&[String]>) {
+        self.q.plan(cat, only);
     }
 
     /// Review's notes for every Photos Section and Photos folder of the catalog.
     pub fn sorting(&self, cat: &Catalog) -> Sorting {
-        let g = self.inner.lock().unwrap();
-        let mut out = Sorting { notes: HashMap::new(), left: g.todo.len() };
-        let shot = |i: &Item| g.index.files.get(&key_of(i)).cloned();
-        for s in &cat.sections {
-            sort_section(s, &shot, &mut out.notes);
-        }
-        out
-    }
-
-    fn work(&self) {
-        loop {
-            let job = {
-                let mut g = self.inner.lock().unwrap();
-                loop {
-                    if let Some(j) = g.todo.pop_front() {
-                        break j;
-                    }
-                    g = self.wake.wait(g).unwrap();
-                }
-            };
-            let got = if crate::scan::now_cloud(&job.path) { Err(Fail::Retry("only in the cloud now".into())) } else { read(Path::new(&job.path)) };
-            let mut g = self.inner.lock().unwrap();
-            match got {
-                Ok(s) => {
-                    g.index.files.insert(job.key, s);
-                    g.news = true;
-                    g.dirty = true;
-                }
-                Err(Fail::Bad(e)) => log::warn!("cannot read {} for Review: {e}", job.path),
-                Err(Fail::Retry(_)) => {}
+        self.q.view(|g| {
+            let mut out = Sorting { notes: HashMap::new(), left: g.left() };
+            let shot = |i: &Item| g.files().get(&key_of(i)).cloned();
+            for s in &cat.sections {
+                sort_section(s, &shot, &mut out.notes);
             }
-        }
+            out
+        })
     }
 }
 
@@ -1220,5 +1165,51 @@ mod tests {
         let pairs: usize = groups.iter().map(|g| g.len() * (g.len() - 1) / 2).sum();
         println!("{} pictures read, {} groups saved again, {pairs} pairs", pics.len(), groups.len());
         for g in groups.iter().take(25) { println!("{g:?}"); }
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use crate::queue::fixture::{catalog, item, scratch, section, work};
+
+    /// The paths waiting to be measured, in order.
+    fn todo(s: &Shots) -> Vec<String> {
+        s.q.view(|g| g.todo_ids())
+    }
+
+    fn saved(dir: &Path) -> Vec<String> {
+        let i: serde_json::Value = crate::store::load(&dir.join(Measures::FILE));
+        let mut k: Vec<String> = i["files"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default();
+        k.sort();
+        k
+    }
+
+    /// Every picture of an Event on a connected drive is measured once; one measured before
+    /// `tiny` existed is measured again, one that could not be drawn is not; a picture outside an
+    /// Event is not measured but keeps its measure, and a picture gone loses it.
+    #[test]
+    fn plan_measures_event_pictures_once() {
+        let dir = scratch("shots-plan");
+        let (a, old, broken, done, loose) = (item("s1", "a.jpg"), item("s1", "old.jpg"), item("s1", "broken.jpg"), item("s1", "done.jpg"), item("s1", "loose.jpg"));
+        let (clip, gone) = (item("s1", "c.mp4"), item("s1", "z.jpg"));
+        let shot = |w: u32, tiny: &str| Shot { sha: "x".into(), w, tiny: tiny.into(), ..Shot::default() };
+        let files = [(&old, shot(4, "")), (&broken, shot(0, "")), (&done, shot(4, "t")), (&loose, shot(4, "t")), (&gone, shot(4, "t"))];
+        let files: HashMap<String, Shot> = files.into_iter().map(|(i, s)| (key_of(i), s)).collect();
+        std::fs::write(dir.join(Measures::FILE), serde_json::json!({ "v": 1, "files": files }).to_string()).unwrap();
+        let s = Shots::new(Thumbs::new(dir.clone()));
+        let s1 = section("s1", true, vec![work("e", true, vec![a.clone(), old.clone(), broken.clone(), done.clone(), clip]), work("w", false, vec![loose.clone()])]);
+        s.plan(&catalog(vec![s1.clone()]), None);
+        assert_eq!(todo(&s), [a.path.clone(), old.path.clone()]);
+        s.save();
+        let mut keep = vec![key_of(&old), key_of(&broken), key_of(&done), key_of(&loose)];
+        keep.sort();
+        assert_eq!(saved(&dir), keep);
+        // Not connected: nothing is measured, and every measure stays.
+        let off = section("s1", false, s1.works.clone());
+        s.plan(&catalog(vec![off]), Some(&["s1".into()]));
+        assert!(todo(&s).is_empty());
+        s.save();
+        assert_eq!(saved(&dir), keep);
     }
 }

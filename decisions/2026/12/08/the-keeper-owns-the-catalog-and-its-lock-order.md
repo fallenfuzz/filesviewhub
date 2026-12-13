@@ -4,6 +4,10 @@ Its part on the stamp is superseded on 2026-12-12 by
 `decisions/2026/12/12/each-section-has-its-own-stamp.md`: a read raises the stamp of only the
 Sections it changed, and a part names its Section's stamp.
 
+Its part on the workers is superseded on 2026-12-13 by
+`decisions/2026/12/13/one-job-queue-plans-each-section.md`: `changed` names the Sections to plan
+again, and the three workers share one Job queue.
+
 ## Context
 
 About seven commands in `src-tauri/src/lib.rs` repeated the same steps by hand: take the

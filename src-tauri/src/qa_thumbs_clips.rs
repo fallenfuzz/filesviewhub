@@ -129,28 +129,29 @@ fn qa_plan_drops_old_strip_entries_of_event_clips() {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, b"x").unwrap();
     }
-    std::fs::write(index_file(&dir), serde_json::to_string(&Index { v: 1, files }).unwrap()).unwrap();
+    std::fs::write(dir.join(Pictures::FILE), serde_json::json!({ "v": 1, "files": files }).to_string()).unwrap();
     let t = Thumbs::new(dir.clone());
-    let cat = Catalog { v: 1, sections: vec![section(vec![ev.clone()], Kind::Photos), section(vec![lesson], Kind::Courses)] };
-    t.plan(&cat);
-    let g = t.inner.lock().unwrap();
-    assert!(!g.index.files.contains_key(&old_clip), "old strip entry of a clip kept");
-    assert!(!g.index.files.contains_key(&old_clip2));
+    // Each Section has its own id, as in a real catalog: plans are kept by Section.
+    let cat = Catalog { v: 1, sections: vec![section(vec![ev.clone()], Kind::Photos), Section { id: "s2".into(), ..section(vec![lesson], Kind::Courses) }] };
+    t.plan(&cat, None);
+    t.q.view(|g| {
+    assert!(!g.files().contains_key(&old_clip), "old strip entry of a clip kept");
+    assert!(!g.files().contains_key(&old_clip2));
     assert!(!file_of(&dir, &old_clip).exists(), "old strip file not deleted");
     assert!(!file_of(&dir, &old_clip2).exists());
-    assert!(g.index.files.contains_key(&photo) && file_of(&dir, &photo).exists(), "photo thumbnail lost");
-    assert!(g.index.files.contains_key(&keep) && file_of(&dir, &keep).exists(), "non-event video strip lost");
+    assert!(g.files().contains_key(&photo) && file_of(&dir, &photo).exists(), "photo thumbnail lost");
+    assert!(g.files().contains_key(&keep) && file_of(&dir, &keep).exists(), "non-event video strip lost");
     // The event's picture is Ready from the photo; the clips' new frames wait to be made.
-    let done = g.done.get("e").expect("event picture ready from its photo");
+    let done = g.shown().find_map(|s| s.get("e")).expect("event picture ready from its photo");
     assert_eq!(done.key, photo);
-    let lazy_b = g.lazy.get(&format!("e#{}", ev.items[1].key)).expect("clip b planned");
+    let lazy_b = g.lazy(&format!("e#{}", ev.items[1].key)).expect("clip b planned");
     assert!(lazy_b[0].frame && lazy_b[0].key == source_in(&ev, &ev.items[1]).key);
-    assert!(g.done.values().all(|t| t.key != old_clip && t.key != old_clip2), "an old strip is shown");
-    drop(g);
+    assert!(g.shown().flat_map(|s| s.values()).all(|t| t.key != old_clip && t.key != old_clip2), "an old strip is shown");
+    });
     // Planning again changes nothing (idempotent): the index is the same size.
-    let n = t.inner.lock().unwrap().index.files.len();
-    t.plan(&cat);
-    assert_eq!(t.inner.lock().unwrap().index.files.len(), n);
+    let n = t.q.view(|g| g.files().len());
+    t.plan(&cat, None);
+    assert_eq!(t.q.view(|g| g.files().len()), n);
 }
 
 fn lib(name: &str) -> Item {
@@ -198,7 +199,7 @@ fn qa_real_broken_clip_fails_once() {
     assert!(matches!(r, Err(Fail::Bad(_))), "a broken clip should be a Bad failure");
     let got = t.make_for("e#broken", std::slice::from_ref(&s));
     assert!(got.is_none());
-    let e = t.inner.lock().unwrap().index.files.get(&s.key).cloned().expect("failure remembered");
+    let e = t.q.entry(&s.key).expect("failure remembered");
     assert!(e.ok.is_none() && e.no.is_some());
     let pic = t.make_for("e", &sources(&w)).expect("event picture from the photo");
     assert_eq!(pic.n, 1);

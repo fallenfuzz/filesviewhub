@@ -9,6 +9,7 @@ mod packed;
 mod pdf;
 mod photos;
 mod programs;
+mod queue;
 mod scan;
 mod shots;
 mod store;
@@ -89,10 +90,10 @@ impl keeper::Workers for AppWorkers {
             let _ = app.emit("kinds-lost", lost);
         }
     }
-    fn changed(&self, cat: &Catalog) {
-        self.thumbs.plan(cat);
-        self.details.plan(cat);
-        self.shots.plan(cat);
+    fn changed(&self, cat: &Catalog, only: Option<&[String]>) {
+        self.thumbs.plan(cat, only);
+        self.details.plan(cat, only);
+        self.shots.plan(cat, only);
     }
 }
 
@@ -542,7 +543,7 @@ fn details(state: State<AppState>) -> std::collections::HashMap<String, details:
 fn rebuild_thumbs(state: State<AppState>, ids: Vec<String>) {
     let cat = state.keeper.with_catalog(|c, _| c.clone());
     state.thumbs.forget(&cat, &ids.into_iter().collect());
-    state.thumbs.plan(&cat);
+    state.thumbs.plan(&cat, None);
 }
 
 /// Choose a cover… (`decisions/2026/10/22/covers-are-chosen-never-fetched-by-themselves.md`). Its ids are a Work's and its copies' on other drives, or a folder
@@ -561,7 +562,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 /// Plans the thumbnails again after a cover was chosen or removed.
 fn replan_thumbs(state: &AppState) {
     let cat = state.keeper.with_catalog(|c, _| c.clone());
-    state.thumbs.plan(&cat);
+    state.thumbs.plan(&cat, None);
 }
 
 /// The search words the picker starts with, from a Work's or folder's name. Sends nothing.
@@ -1789,7 +1790,7 @@ async fn set_cache_dir(app: AppHandle, path: Option<String>, carry: bool) -> Res
     state.shots.save();
     let carried = carry && old.is_dir() && !same;
     {
-        let _io = state.thumbs.io.lock().unwrap();
+        let _io = state.thumbs.io();
         state.thumbs.write_index();
         if carried && let Err(e) = move_cache(&old, &new) {
             // Whatever moved goes back, so the cache in use stays whole.

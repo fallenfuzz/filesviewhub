@@ -7,16 +7,17 @@
 //! made when its dialog opens. A cover the person chose for a Work or a folder (`chosen.rs`,
 //! `decisions/2026/10/22/covers-are-chosen-never-fetched-by-themselves.md`) comes before any its files give.
 
-use crate::scan::{class_of, Catalog, Class, Item, Role, Work};
+use crate::queue::{Cache, Plan, Queue, Worker};
+use crate::scan::{class_of, Catalog, Class, Item, Role, Section, Work};
 use crate::chosen::{Chosen, Covers};
 use crate::tools::{self, Fail, Tools};
 use image::{DynamicImage, GenericImageView};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 /// Thumbnails fit in a square this many pixels wide.
@@ -58,12 +59,6 @@ fn is_one(n: &u32) -> bool {
     *n == 1
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct Index {
-    v: u32,
-    files: HashMap<String, Entry>,
-}
-
 /// A Work's thumbnail, as the UI gets it.
 #[derive(Serialize, Clone, Debug)]
 pub struct Thumb {
@@ -93,35 +88,21 @@ struct Source {
     from: Option<String>,
 }
 
-struct Inner {
-    dir: PathBuf,
-    index: Index,
-    dirty: bool,
-    saved: Instant,
-    todo: HashMap<String, Vec<Source>>,
-    queue: VecDeque<String>,
-    urgent: VecDeque<String>,
-    /// Thumbnails made only when asked for: the titles of a collection.
-    lazy: HashMap<String, Vec<Source>>,
-    /// Ids a worker is making now. An id on screen waits in both queues, and a second worker
-    /// would make it again.
-    busy: HashSet<String>,
-    done: HashMap<String, Thumb>,
-    /// The ids the UI asked for last, asked for again after each plan: the tiles on screen.
-    wanted: Vec<String>,
-    outbox: Vec<Thumb>,
-    left_sent: usize,
+/// The Job queue's worker for thumbnails: a job is a Work's sources, best first, by its id (or a
+/// grid title's, `<Work id>#<item key>`, or a folder tile's, `dir:`).
+struct Pictures {
+    tools: Arc<Tools>,
+    chosen: Arc<Mutex<Covers>>,
+    cache: Cache,
 }
 
 pub struct Thumbs {
-    pub tools: Tools,
-    inner: Mutex<Inner>,
-    /// The covers the person chose. Locked after `inner` when both are, never before.
-    pub chosen: Mutex<Covers>,
-    wake: Condvar,
-    /// Held while a thumbnail is written and while the cache moves, so none lands in the old place.
-    pub io: Mutex<()>,
+    pub tools: Arc<Tools>,
+    /// The covers the person chose. Locked after the queue's state when both are, never before.
+    pub chosen: Arc<Mutex<Covers>>,
+    q: Arc<Queue<Pictures>>,
 }
+
 
 #[derive(Serialize, Clone)]
 pub struct Batch {
@@ -213,10 +194,6 @@ fn file_of(dir: &Path, key: &str) -> PathBuf {
     dir.join("thumbs").join(&key[..2]).join(format!("{key}.jpg"))
 }
 
-fn index_file(dir: &Path) -> PathBuf {
-    dir.join("thumbs.json")
-}
-
 /// The files a Work's picture may come from, best first. A folder shows its own picture first
 /// (a cover.jpg beats any other); a course shows a lesson's frame before a handout's page; a book
 /// shows its cover.
@@ -261,9 +238,9 @@ enum State {
     None,
 }
 
-fn state(index: &Index, id: &str, srcs: &[Source]) -> State {
+fn state(files: &HashMap<String, Entry>, id: &str, srcs: &[Source]) -> State {
     for s in srcs {
-        match index.files.get(&s.key) {
+        match files.get(&s.key) {
             Some(Entry { ok: Some((w, h)), n, .. }) => return State::Ready(Thumb { id: id.into(), key: s.key.clone(), w: *w, h: *h, n: *n, from: s.from.clone() }),
             Some(_) => continue,
             None => return State::Todo,
@@ -272,18 +249,96 @@ fn state(index: &Index, id: &str, srcs: &[Source]) -> State {
     State::None
 }
 
-impl Inner {
-    /// Makes these ids next, the titles of a collection included.
-    fn ask(&mut self, ids: Vec<String>) {
-        self.urgent.clear();
-        for id in ids {
-            if let Some(srcs) = self.lazy.remove(&id) {
-                self.todo.insert(id.clone(), srcs);
-            }
-            if self.todo.contains_key(&id) {
-                self.urgent.push_back(id);
+impl Worker for Pictures {
+    type Entry = Entry;
+    type Job = Vec<Source>;
+    /// The thumbnails ready, by id.
+    type Shown = HashMap<String, Thumb>;
+    type Out = Thumb;
+    type Batch = Batch;
+    const FILE: &'static str = "thumbs.json";
+    const NAME: &'static str = "thumbnails";
+    const SEND: Duration = Duration::from_millis(300);
+    const SAVE: Duration = Duration::from_secs(10);
+
+    fn threads(&self) -> usize {
+        std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(2, 4)
+    }
+
+    /// What is made already, what to make. A Section that is not connected keeps its thumbnails;
+    /// nothing is made for it, but a cover chosen for one of its Works is kept in StoredData and
+    /// made all the same.
+    fn plan(&self, sec: &Section, files: &HashMap<String, Entry>, plan: &mut Plan<Self>) {
+        let covers = self.chosen.lock().unwrap();
+        for w in &sec.works {
+            let makes = sec.online || covers.get(&w.id).is_some();
+            add(plan, files, makes, w.id.clone(), sources_with(&covers, w));
+            if grid(w) {
+                for i in w.items.iter().filter(|i| i.role == Role::Main && !i.cloud) {
+                    let id = format!("{}#{}", w.id, i.key);
+                    let srcs = vec![source_in(w, i)];
+                    plan.uses(srcs[0].key.clone());
+                    match state(files, &id, &srcs) {
+                        State::Ready(t) => {
+                            plan.shown.insert(id, t);
+                        }
+                        State::Todo if sec.online => plan.lazy(id, srcs),
+                        State::Todo | State::None => {}
+                    }
+                }
             }
         }
+    }
+
+    /// A folder tile shows only a cover chosen for it; any other comes from its Works.
+    fn plan_rest(&self, files: &HashMap<String, Entry>, plan: &mut Plan<Self>) {
+        let covers = self.chosen.lock().unwrap();
+        for (id, c) in covers.iter().filter(|(id, _)| id.starts_with("dir:")) {
+            add(plan, files, true, id.clone(), vec![chosen_source(&covers, c)]);
+        }
+    }
+
+    fn same(now: &Vec<Source>, taken: &Vec<Source>) -> bool {
+        now.iter().map(|s| &s.key).eq(taken.iter().map(|s| &s.key))
+    }
+
+    fn run(&self, q: &Queue<Self>, id: &str, srcs: &Vec<Source>) -> Option<Thumb> {
+        self.make_for(q, id, srcs)
+    }
+
+    fn finished(&self, shown: &mut HashMap<String, Thumb>, id: &str, t: &Thumb) {
+        shown.insert(id.to_string(), t.clone());
+    }
+
+    /// A thumbnail made under the last plan and not sent yet goes only if this plan shows it too:
+    /// a removed cover does not come back.
+    fn still(&self, shown: Option<&HashMap<String, Thumb>>, t: &Thumb) -> bool {
+        shown.and_then(|s| s.get(&t.id)).is_some_and(|d| d.key == t.key)
+    }
+
+    fn batch(&self, done: Vec<Thumb>, left: usize, left_changed: bool) -> Option<Batch> {
+        (!done.is_empty() || left_changed).then_some(Batch { done, left })
+    }
+
+    /// Files no Work uses any more are deleted from the cache.
+    fn dropped(&self, dir: &Path, key: &str, e: &Entry) {
+        if e.ok.is_some() {
+            let _ = std::fs::remove_file(file_of(dir, key));
+        }
+    }
+}
+
+/// Plans one picture: shown when made, else made when `makes`.
+fn add(plan: &mut Plan<Pictures>, files: &HashMap<String, Entry>, makes: bool, id: String, srcs: Vec<Source>) {
+    for s in &srcs {
+        plan.uses(s.key.clone());
+    }
+    match state(files, &id, &srcs) {
+        State::Ready(t) => {
+            plan.shown.insert(id, t);
+        }
+        State::Todo if makes => plan.job(id, srcs),
+        State::Todo | State::None => {}
     }
 }
 
@@ -297,181 +352,62 @@ impl Thumbs {
                 let _ = std::fs::remove_file(e.path());
             }
         }
-        let index = Self::load(&dir);
-        Arc::new(Thumbs {
-            tools: Tools::find(),
-            inner: Mutex::new(Inner {
-                dir,
-                index,
-                dirty: false,
-                saved: Instant::now(),
-                todo: HashMap::new(),
-                queue: VecDeque::new(),
-                urgent: VecDeque::new(),
-                lazy: HashMap::new(),
-                busy: HashSet::new(),
-                done: HashMap::new(),
-                wanted: vec![],
-                outbox: vec![],
-                left_sent: usize::MAX,
-            }),
-            chosen: Mutex::new(Covers::default()),
-            wake: Condvar::new(),
-            io: Mutex::new(()),
-        })
+        let (tools, chosen) = (Arc::new(Tools::find()), Arc::new(Mutex::new(Covers::default())));
+        let cache: Cache = Arc::new(Mutex::new(dir));
+        let q = Queue::new(Pictures { tools: tools.clone(), chosen: chosen.clone(), cache: cache.clone() }, cache);
+        Arc::new(Thumbs { tools, chosen, q })
     }
 
-    fn load(dir: &Path) -> Index {
-        let i: Index = crate::store::load(&index_file(dir));
-        if i.v == 1 { i } else { Index { v: 1, files: HashMap::new() } }
+    /// The cache folder every queue shares.
+    pub fn cache(&self) -> Cache {
+        self.q.worker().cache.clone()
     }
 
     /// Starts the workers and the thread that tells the UI what is new.
-    pub fn start(self: &Arc<Self>, app: AppHandle) {
-        let n = std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(2, 4);
-        for _ in 0..n {
-            let t = self.clone();
-            std::thread::spawn(move || t.work());
-        }
-        let t = self.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(300));
-            let (batch, save) = {
-                let mut g = t.inner.lock().unwrap();
-                let left = g.todo.len();
-                let batch = if !g.outbox.is_empty() || left != g.left_sent {
-                    g.left_sent = left;
-                    Some(Batch { done: std::mem::take(&mut g.outbox), left })
-                } else {
-                    None
-                };
-                let save = g.dirty && (left == 0 || g.saved.elapsed() > Duration::from_secs(10));
-                (batch, save)
-            };
-            if let Some(b) = batch {
-                let _ = app.emit("thumbs", b);
-            }
-            if save {
-                t.save();
-            }
+    pub fn start(&self, app: AppHandle) {
+        self.q.start(move |b| {
+            let _ = app.emit("thumbs", b);
         });
     }
 
     pub fn save(&self) {
-        let _io = self.io.lock().unwrap();
-        self.write_index();
+        self.q.save();
     }
 
     /// Writes the index; the caller holds `io`.
     pub fn write_index(&self) {
-        let (dir, text) = {
-            let mut g = self.inner.lock().unwrap();
-            g.dirty = false;
-            g.saved = Instant::now();
-            (g.dir.clone(), serde_json::to_string(&g.index))
-        };
-        if let Ok(text) = text {
-            let f = index_file(&dir);
-            let tmp = f.with_extension("json.tmp");
-            if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &f)).is_err() {
-                log::warn!("could not save {}", f.display());
-            }
-        }
+        self.q.write_index();
     }
 
-    /// Plans the thumbnails for the catalog: what is made already, what to make. Files no Work
-    /// uses any more are deleted from the cache.
-    pub fn plan(&self, cat: &Catalog) {
-        let mut gone = vec![];
-        {
-            let mut g = self.inner.lock().unwrap();
-            let g = &mut *g;
-            g.todo.clear();
-            g.queue.clear();
-            g.urgent.clear();
-            g.lazy.clear();
-            g.done.clear();
-            let covers = self.chosen.lock().unwrap();
-            let mut used = HashSet::new();
-            // A Section that is not connected keeps its thumbnails; nothing is made for it, but a
-            // cover chosen for one of its Works is kept in StoredData and made all the same.
-            let works = cat.sections.iter().flat_map(|s| s.works.iter().map(move |w| (s.online, w)));
-            // A folder tile shows only a cover chosen for it; any other comes from its Works.
-            let folders = covers.iter().filter(|(id, _)| id.starts_with("dir:"));
-            let plans = works.map(|(online, w)| (online, online || covers.get(&w.id).is_some(), w.id.clone(), sources_with(&covers, w), Some(w)))
-                .chain(folders.map(|(id, c)| (true, true, id.clone(), vec![chosen_source(&covers, c)], None)));
-            for (online, makes, id, srcs, w) in plans {
-                used.extend(srcs.iter().map(|s| s.key.clone()));
-                match state(&g.index, &id, &srcs) {
-                    State::Ready(t) => {
-                        g.done.insert(id, t);
-                    }
-                    State::Todo if makes => {
-                        g.queue.push_back(id.clone());
-                        g.todo.insert(id, srcs);
-                    }
-                    State::Todo | State::None => {}
-                }
-                let Some(w) = w else { continue };
-                if grid(w) {
-                    for i in w.items.iter().filter(|i| i.role == Role::Main && !i.cloud) {
-                        let id = format!("{}#{}", w.id, i.key);
-                        let srcs = vec![source_in(w, i)];
-                        used.insert(srcs[0].key.clone());
-                        match state(&g.index, &id, &srcs) {
-                            State::Ready(t) => {
-                                g.done.insert(id, t);
-                            }
-                            State::Todo if online => {
-                                g.lazy.insert(id, srcs);
-                            }
-                            State::Todo => {}
-                            State::None => {}
-                        }
-                    }
-                }
-            }
-            let before = g.index.files.len();
-            g.index.files.retain(|k, e| {
-                let keep = used.contains(k);
-                if !keep && e.ok.is_some() {
-                    gone.push(k.clone());
-                }
-                keep
-            });
-            g.dirty |= g.index.files.len() != before;
-            // A thumbnail made under the last plan and not sent yet goes only if this plan shows
-            // it too: a removed cover does not come back.
-            let done = &g.done;
-            g.outbox.retain(|t| done.get(&t.id).is_some_and(|d| d.key == t.key));
-            for k in &gone {
-                let _ = std::fs::remove_file(file_of(&g.dir, k));
-            }
-            // What is on screen now comes first, without the UI asking again.
-            let wanted = g.wanted.clone();
-            g.ask(wanted);
-            log::info!("thumbnails: {} ready, {} to make, {} removed", g.done.len(), g.todo.len(), gone.len());
-        }
-        self.wake.notify_all();
+    /// Held while a thumbnail is written and while the cache moves, so none lands in the old place.
+    pub fn io(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.q.io()
+    }
+
+    /// Plans the thumbnails for Sections `only`, or the whole catalog.
+    pub fn plan(&self, cat: &Catalog, only: Option<&[String]>) {
+        self.q.plan(cat, only);
     }
 
     /// Forgets what these Works' files and grid titles gave, pictures and failures alike, so the
     /// next plan makes them again.
     pub fn forget(&self, cat: &Catalog, ids: &HashSet<String>) {
-        let _io = self.io.lock().unwrap();
-        let mut g = self.inner.lock().unwrap();
-        let mut n = 0;
-        for w in cat.sections.iter().flat_map(|s| &s.works).filter(|w| ids.contains(&w.id)) {
-            // A grid's titles have thumbnails of their own, made again with the Work's.
-            let titles = w.items.iter().filter(|i| grid(w) && i.role == Role::Main).map(|i| source_in(w, i));
-            for s in sources(w).into_iter().chain(titles) {
-                if g.index.files.remove(&s.key).is_some() {
-                    let _ = std::fs::remove_file(file_of(&g.dir, &s.key));
-                    n += 1;
+        let _io = self.q.io();
+        let dir = self.dir();
+        let n = self.q.view(|g| {
+            let mut n = 0;
+            for w in cat.sections.iter().flat_map(|s| &s.works).filter(|w| ids.contains(&w.id)) {
+                // A grid's titles have thumbnails of their own, made again with the Work's.
+                let titles = w.items.iter().filter(|i| grid(w) && i.role == Role::Main).map(|i| source_in(w, i));
+                for s in sources(w).into_iter().chain(titles) {
+                    if g.forget(&s.key).is_some() {
+                        let _ = std::fs::remove_file(file_of(&dir, &s.key));
+                        n += 1;
+                    }
                 }
             }
-        }
-        g.dirty |= n > 0;
+            n
+        });
         log::info!("thumbnails of {} Works to make again ({n} files forgotten)", ids.len());
     }
 
@@ -530,46 +466,40 @@ impl Thumbs {
     /// The thumbnails already in the cache for Works not in the catalog (a Section previewed as
     /// another kind): each one's first source that has a picture made. Makes none.
     pub fn made(&self, works: &[Work]) -> Vec<Thumb> {
-        let g = self.inner.lock().unwrap();
-        let covers = self.chosen.lock().unwrap();
-        works
-            .iter()
-            .filter_map(|w| {
-                let srcs = sources_with(&covers, w);
-                srcs.iter().find_map(|s| match g.index.files.get(&s.key) {
-                    Some(Entry { ok: Some((wd, h)), n, .. }) => Some(Thumb { id: w.id.clone(), key: s.key.clone(), w: *wd, h: *h, n: *n, from: s.from.clone() }),
-                    _ => None,
+        self.q.view(|g| {
+            let covers = self.chosen.lock().unwrap();
+            works
+                .iter()
+                .filter_map(|w| {
+                    let srcs = sources_with(&covers, w);
+                    srcs.iter().find_map(|s| match g.files().get(&s.key) {
+                        Some(Entry { ok: Some((wd, h)), n, .. }) => Some(Thumb { id: w.id.clone(), key: s.key.clone(), w: *wd, h: *h, n: *n, from: s.from.clone() }),
+                        _ => None,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
     }
 
     /// The thumbnails made so far, by Work id, and how many are left to make.
     pub fn ready(&self) -> Batch {
-        let g = self.inner.lock().unwrap();
-        Batch { done: g.done.values().cloned().collect(), left: g.todo.len() }
+        self.q.view(|g| Batch { done: g.shown().flat_map(|s| s.values().cloned()).collect(), left: g.left() })
     }
 
     /// Makes these Works' thumbnails next: the cards on screen now, or the titles in an open
     /// dialog (`<Work id>#<item key>`).
     pub fn want(&self, ids: Vec<String>) {
-        let mut g = self.inner.lock().unwrap();
-        g.wanted = ids.clone();
-        g.ask(ids);
-        drop(g);
-        self.wake.notify_all();
+        self.q.want(ids);
     }
 
     pub fn dir(&self) -> PathBuf {
-        self.inner.lock().unwrap().dir.clone()
+        self.q.dir()
     }
 
-    /// Points at a moved cache. Call with `io` held, after `save`. The index is read from the new
-    /// place: carried along, or empty when the new place starts empty.
+    /// Points every queue at a moved cache. Call with `io` held, after `save`. The index is read
+    /// from the new place: carried along, or empty when the new place starts empty.
     pub fn set_dir(&self, dir: PathBuf) {
-        let mut g = self.inner.lock().unwrap();
-        g.index = Self::load(&dir);
-        g.dir = dir;
+        self.q.set_dir(dir);
     }
 
     /// The thumbnail file for a key from the UI, or None for anything that is not a key.
@@ -577,55 +507,45 @@ impl Thumbs {
         (key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())).then(|| file_of(&self.dir(), key))
     }
 
+    /// A file's length in seconds, from ffprobe.
+    pub fn seconds(&self, p: &Path) -> Option<f64> {
+        self.q.worker().seconds(p)
+    }
+
+    #[cfg(test)]
     fn next(&self) -> (String, Vec<Source>) {
-        let mut g = self.inner.lock().unwrap();
-        loop {
-            while let Some(id) = g.urgent.pop_front().or_else(|| g.queue.pop_front()) {
-                if let Some(srcs) = g.todo.get(&id).cloned().filter(|_| !g.busy.contains(&id)) {
-                    g.busy.insert(id.clone());
-                    return (id, srcs);
-                }
-            }
-            g = self.wake.wait(g).unwrap();
-        }
+        self.q.next()
     }
 
-    fn work(&self) {
-        loop {
-            let (id, srcs) = self.next();
-            // A panic in a decoder must neither end the worker nor leave the id busy for good.
-            let thumb = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.make_for(&id, &srcs))).unwrap_or(None);
-            self.finish(id, &srcs, thumb);
-        }
-    }
-
-    /// Takes a made thumbnail, when the id still waits for the same files. A new plan with the
-    /// same files keeps the result; a newer job for the id (other files, a cover just chosen) is
-    /// made next instead.
+    #[cfg(test)]
     fn finish(&self, id: String, srcs: &[Source], thumb: Option<Thumb>) {
-        let mut g = self.inner.lock().unwrap();
-        g.busy.remove(&id);
-        let same = g.todo.get(&id).is_some_and(|now| now.iter().map(|s| &s.key).eq(srcs.iter().map(|s| &s.key)));
-        if same {
-            g.todo.remove(&id);
-            if let Some(t) = thumb {
-                g.done.insert(id, t.clone());
-                g.outbox.push(t);
-            }
-        } else if g.todo.contains_key(&id) {
-            g.urgent.push_front(id);
-            drop(g);
-            self.wake.notify_all();
-        }
+        self.q.finish(id, &srcs.to_vec(), thumb);
     }
 
-    fn entry(&self, key: &str) -> Option<Entry> {
-        self.inner.lock().unwrap().index.files.get(key).cloned()
-    }
-
+    #[cfg(test)]
     fn make_for(&self, id: &str, srcs: &[Source]) -> Option<Thumb> {
+        self.q.worker().make_for(&self.q, id, srcs)
+    }
+
+    #[cfg(test)]
+    fn make(&self, s: &Source) -> Result<(DynamicImage, u32), Fail> {
+        self.q.worker().make(s)
+    }
+
+    #[cfg(test)]
+    fn write(&self, key: &str, img: &DynamicImage, n: u32) -> Result<(u32, u32, u32), Fail> {
+        self.q.worker().write(&self.q, key, img, n)
+    }
+}
+
+impl Pictures {
+    fn dir(&self) -> PathBuf {
+        self.cache.lock().unwrap().clone()
+    }
+
+    fn make_for(&self, q: &Queue<Self>, id: &str, srcs: &[Source]) -> Option<Thumb> {
         for s in srcs {
-            match self.entry(&s.key) {
+            match q.entry(&s.key) {
                 Some(Entry { ok: Some((w, h)), n, .. }) => return Some(Thumb { id: id.into(), key: s.key.clone(), w, h, n, from: s.from.clone() }),
                 Some(_) => continue,
                 None => {}
@@ -635,14 +555,12 @@ impl Thumbs {
             if s.from.is_none() && crate::scan::now_cloud(&s.path) {
                 continue;
             }
-            let made = self.make(s).and_then(|(img, n)| self.write(&s.key, &img, n));
+            let made = self.make(s).and_then(|(img, n)| self.write(q, &s.key, &img, n));
             match made {
                 Ok((w, h, n)) => return Some(Thumb { id: id.into(), key: s.key.clone(), w, h, n, from: s.from.clone() }),
                 Err(Fail::Bad(why)) => {
                     log::info!("no thumbnail from {}: {why}", s.path);
-                    let mut g = self.inner.lock().unwrap();
-                    g.index.files.insert(s.key.clone(), Entry { ok: None, no: Some(why), n: 1 });
-                    g.dirty = true;
+                    q.put(s.key.clone(), Entry { ok: None, no: Some(why), n: 1 });
                 }
                 Err(Fail::Retry(why)) => log::info!("no thumbnail yet from {} (tried again later): {why}", s.path),
             }
@@ -651,24 +569,21 @@ impl Thumbs {
     }
 
     /// Writes a thumbnail; a strip of `n` frames is already made of frames that fit the box.
-    fn write(&self, key: &str, img: &DynamicImage, n: u32) -> Result<(u32, u32, u32), Fail> {
+    fn write(&self, q: &Queue<Self>, key: &str, img: &DynamicImage, n: u32) -> Result<(u32, u32, u32), Fail> {
         let fits = n > 1 || (img.width() <= BOX && img.height() <= BOX);
         let img = if fits { img.clone() } else { img.resize(BOX, BOX, image::imageops::FilterType::CatmullRom) };
         let rgb = flatten(&img);
         let mut buf = vec![];
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 85).encode_image(&rgb).map_err(|e| Fail::Bad(e.to_string()))?;
-        let _io = self.io.lock().unwrap();
-        let dir = self.dir();
-        let f = file_of(&dir, key);
+        let _io = q.io();
+        let f = file_of(&q.dir(), key);
         std::fs::create_dir_all(f.parent().unwrap())?;
         let tmp = f.with_extension("tmp");
         std::fs::write(&tmp, &buf)?;
         std::fs::rename(&tmp, &f)?;
         let (w, h) = rgb.dimensions();
         let w = w / n.max(1);
-        let mut g = self.inner.lock().unwrap();
-        g.index.files.insert(key.into(), Entry { ok: Some((w, h)), no: None, n });
-        g.dirty = true;
+        q.put(key.into(), Entry { ok: Some((w, h)), no: None, n });
         Ok((w, h, n))
     }
 
@@ -920,6 +835,7 @@ pub fn flatten(img: &DynamicImage) -> image::RgbImage {
 mod tests {
     use super::*;
     use crate::store::Kind;
+    use std::time::Instant;
 
     fn item(name: &str, cloud: bool) -> Item {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
@@ -987,22 +903,21 @@ mod tests {
         let keys: Vec<String> = w.items.iter().map(|i| source_in(&w, i).key).collect();
         let t = Thumbs::new(dir.clone());
         for k in &keys {
-            t.inner.lock().unwrap().index.files.insert(k.clone(), Entry { ok: Some((10, 10)), no: None, n: 1 });
+            t.q.put(k.clone(), Entry { ok: Some((10, 10)), no: None, n: 1 });
         }
         let (w2, s2) = (w.clone(), crate::scan::Section { id: "s".into(), name: "s".into(), path: "D:\\x".into(), drive: "D".into(), kind: Kind::Photos, guessed: false, online: true, gone: false, works: vec![], files: 0, scanned_at: 0, unlisted: vec![], empty: vec![], whole_tree: false, split_from: None, links: vec![] });
         let s = crate::scan::Section { works: vec![w], ..s2.clone() };
         t.forget(&Catalog { v: 1, sections: vec![s] }, &HashSet::from(["w".to_string()]));
-        let g = t.inner.lock().unwrap();
-        assert!(keys.iter().all(|k| !g.index.files.contains_key(k)), "kept: {:?}", keys.iter().filter(|k| g.index.files.contains_key(*k)).collect::<Vec<_>>());
-        drop(g);
+        let kept: Vec<&String> = t.q.view(|g| keys.iter().filter(|k| g.files().contains_key(*k)).collect());
+        assert!(kept.is_empty(), "kept: {kept:?}");
         // The titles on screen are made again without the UI asking a second time.
         t.want(vec!["w#a.jpg".into()]);
         let cat = Catalog { v: 1, sections: vec![crate::scan::Section { works: vec![w2], ..s2 }] };
-        t.plan(&cat);
-        let g = t.inner.lock().unwrap();
-        assert!(g.todo.contains_key("w#a.jpg") && g.urgent.contains(&"w#a.jpg".to_string()), "a title on screen is not made again");
-        assert!(g.lazy.contains_key("w#b.jpg"), "a title off screen is made before it is asked for");
-        drop(g);
+        t.plan(&cat, None);
+        t.q.view(|g| {
+            assert!(g.todo("w#a.jpg").is_some() && g.urgent("w#a.jpg"), "a title on screen is not made again");
+            assert!(g.lazy("w#b.jpg").is_some(), "a title off screen is made before it is asked for");
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1027,14 +942,14 @@ mod tests {
         let cat = books(vec![w], true);
         let t = Thumbs::new(dir.join("cache"));
         t.set_chosen(Covers::load(&dir));
-        t.inner.lock().unwrap().index.files.insert(file_key.clone(), Entry { ok: Some((10, 15)), no: None, n: 1 });
+        t.q.put(file_key.clone(), Entry { ok: Some((10, 15)), no: None, n: 1 });
         let shown = |t: &Thumbs| t.ready().done.iter().find(|x| x.id == "w").map(|x| (x.key.clone(), x.from.clone()));
-        t.plan(&cat);
+        t.plan(&cat, None);
         assert_eq!(shown(&t), Some((file_key.clone(), None)));
         // Chosen for the Work and a folder: each is made from the picture kept in StoredData.
         let ids = ["w".to_string(), "dir:s/Shelf".to_string()];
         t.chosen.lock().unwrap().keep(&ids, &png(), crate::chosen::OWN).unwrap();
-        t.plan(&cat);
+        t.plan(&cat, None);
         let (id, srcs) = t.next();
         assert_eq!(srcs[0].from.as_deref(), Some("own"));
         let made = t.make_for(&id, &srcs);
@@ -1050,12 +965,12 @@ mod tests {
         let t2 = Thumbs::new(dir.join("cache"));
         t2.set_chosen(Covers::load(&dir));
         t2.forget(&cat, &HashSet::from(["w".to_string()]));
-        t2.inner.lock().unwrap().index.files.insert(file_key.clone(), Entry { ok: Some((10, 15)), no: None, n: 1 });
-        t2.plan(&cat);
+        t2.q.put(file_key.clone(), Entry { ok: Some((10, 15)), no: None, n: 1 });
+        t2.plan(&cat, None);
         assert_eq!(shown(&t2).and_then(|x| x.1).as_deref(), Some("own"), "the pick survives a restart");
         // Removed: the card goes back to its file's cover, with nothing to make.
         t2.chosen.lock().unwrap().remove(&ids).unwrap();
-        t2.plan(&cat);
+        t2.plan(&cat, None);
         assert_eq!(shown(&t2), Some((file_key, None)));
         assert!(t2.ready().done.iter().all(|x| x.id != "dir:s/Shelf"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1074,14 +989,12 @@ mod tests {
         let before = crate::web::SENT.load(std::sync::atomic::Ordering::SeqCst);
         let t = Thumbs::new(dir.clone());
         t.set_chosen(Covers::load(&dir));
-        t.inner.lock().unwrap().index.files.insert(bad, Entry { ok: None, no: Some("no cover".into()), n: 1 });
-        t.plan(&cat);
-        assert!(t.inner.lock().unwrap().todo.is_empty(), "nothing to make: no cover is fetched by itself");
+        t.q.put(bad, Entry { ok: None, no: Some("no cover".into()), n: 1 });
+        t.plan(&cat, None);
+        assert_eq!(t.q.view(|g| g.left()), 0, "nothing to make: no cover is fetched by itself");
         t.forget(&cat, &HashSet::from(["w".to_string(), "v".to_string()]));
-        t.plan(&cat);
-        let g = t.inner.lock().unwrap();
-        assert!(g.todo.values().flatten().all(|s| s.from.is_none()), "made again only from its files");
-        drop(g);
+        t.plan(&cat, None);
+        assert!(t.q.view(|g| g.todo_jobs().flatten().all(|s| s.from.is_none())), "made again only from its files");
         assert_eq!(crate::web::SENT.load(std::sync::atomic::Ordering::SeqCst), before, "a request was sent");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1115,7 +1028,7 @@ mod tests {
         let w = work(false, &["Reading"], vec![item("w.pdf", false)]);
         let s = crate::scan::Section { id: "s".into(), name: "s".into(), path: "D:\\x".into(), drive: "D".into(), kind: Kind::Books, guessed: false, online: true, gone: false, works: vec![w, v], files: 2, scanned_at: 0, unlisted: vec![], empty: vec![], whole_tree: false, split_from: None, links: vec![] };
         let t = Thumbs::new(dir.clone());
-        t.plan(&Catalog { v: 1, sections: vec![s] });
+        t.plan(&Catalog { v: 1, sections: vec![s] }, None);
         // On screen and planned: "w" waits in both queues.
         t.want(vec!["w".into()]);
         assert_eq!(t.next().0, "w");
@@ -1130,16 +1043,16 @@ mod tests {
         let w = work(false, &["Reading"], vec![item("w.pdf", false)]);
         let t = Thumbs::new(dir.clone());
         let cat = books(vec![w], true);
-        t.plan(&cat);
+        t.plan(&cat, None);
         let (id, old) = t.next();
         // While "w" is made from its file, the person chooses a cover for it.
         let mut covers = Covers::load(&dir);
         covers.keep(&["w".into()], &png(), crate::chosen::OWN).unwrap();
         t.set_chosen(covers);
-        t.plan(&cat);
+        t.plan(&cat, None);
         // A second worker passes it over; the file then gives nothing.
         t.finish(id, &old, None);
-        assert!(t.inner.lock().unwrap().todo.get("w").is_some_and(|s| s[0].from.is_some()), "the chosen cover's job was dropped");
+        assert!(t.q.view(|g| g.todo("w").is_some_and(|s| s[0].from.is_some())), "the chosen cover's job was dropped");
         assert_eq!(t.next().1[0].from.as_deref(), Some("own"));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -184,6 +184,18 @@ makes every change to the catalog: a read, forget, rename, split out, put back, 
 connected. Reads asked for at once wait their turn, first come first served.
 _Avoid_: store, manager, scanner
 
+**Job queue**:
+The background work the thumbnails, file details and Review's measures share
+(`src-tauri/src/queue.rs`): the Index of what each file gave, a plan for each Section made again
+only for the Sections a read read, and the jobs left. Each worker says only what one Section's
+files need and what one job does.
+_Avoid_: scheduler, pipeline, task queue
+
+**Index**:
+A worker's list in the cache of what each file gave, by file key (path, size and date), one file
+per worker. An entry goes when no plan uses its file.
+_Avoid_: database, manifest
+
 **Catalog store**:
 The page's copy of the catalog, the Marks and the thumbnails, one in each window (`src/lib/store.ts`),
 and the only code there that asks the core for the catalog. It takes a full read, one Section
