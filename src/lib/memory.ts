@@ -4,6 +4,7 @@
 // It holds the settings too, for the Section changes (`changes.ts`), and fails a command when told.
 import { folderId, type ChangesApi } from './changes'
 import { inside, type Kind, type Marks, type Settings, type Thumbs } from './model'
+import { noMarks } from './progress'
 import type { CUnlisted, CWork, Head, Heads } from './packed'
 import { CHANGED, type CatalogApi } from './store'
 
@@ -17,7 +18,7 @@ export class MemoryApi implements CatalogApi, ChangesApi {
   parts: string[] = []
   /** Runs before each part is sent: a test changes a Section there. */
   beforePart: (id: string) => void = () => {}
-  marksHeld: Marks = { v: 2, marks: {}, ticks: {} }
+  marksHeld: Marks = noMarks()
   thumbsHeld: Thumbs = { done: [], left: 0 }
   /** The Sections a read changes, put in place by `scan`. */
   onDisk = new Map<string, Packed>()

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { runnerImport } from 'vite'
 
 const { module: c } = await runnerImport(fileURLToPath(new URL('../src/lib/cards.ts', import.meta.url)))
+const { module: p } = await runnerImport(fileURLToPath(new URL('../src/lib/progress.ts', import.meta.url)))
 
 const D = 'AAAA0001:Kids', E = 'BBBB0002:Kids', K = 'CCCC0003:Books'
 // A course with `n` lessons: a folder Work that takes Ticks.
@@ -77,12 +78,12 @@ test('In progress: some items ticked and no Done mark, the latest Tick first', (
     [`${D}/Atlas`]: { x: 9 },
   })
   assert.deepEqual(titles(c.homeList(all, m, 'progress', none)), ['Clocks', 'Songs'])
-  assert.equal(c.lastTick(kids.works.find(w => w.title === 'Clocks'), m), 6)
+  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Clocks'), m), 6)
   // Every item ticked (Clocks) stays until it is marked Done; then it leaves.
   const doneToo = marks({ [`${D}/Clocks/`]: { m: 'done', at: 7 } }, m.ticks)
-  assert.equal(c.lastTick(kids.works.find(w => w.title === 'Clocks'), doneToo), -1)
-  assert.equal(c.lastTick(kids.works.find(w => w.title === 'Shapes'), m), -1)
-  assert.equal(c.lastTick(kids.works.find(w => w.title === 'Shapes'), m, false), 9)
+  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Clocks'), doneToo), -1)
+  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Shapes'), m), -1)
+  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Shapes'), m, false), 9)
   assert.deepEqual(c.homeCounts(all, m), { next: 0, done: 1, progress: 2 })
 })
 
@@ -99,8 +100,8 @@ test('Recently added and Recently opened: newest first, at most 60', () => {
 
 test('a copy opened on another drive counts as the card opened', () => {
   const w = { ...course(D, 'Songs'), copies: [`${E}/Songs/`] }
-  assert.equal(c.openedAt(w, marks({}, {}, { [`${E}/Songs/`]: 5, [`${D}/Songs/`]: 2 })), 5)
-  assert.equal(c.openedAt(w, marks()), 0)
+  assert.equal(p.openedAt(w, marks({}, {}, { [`${E}/Songs/`]: 5, [`${D}/Songs/`]: 2 })), 5)
+  assert.equal(p.openedAt(w, marks()), 0)
 })
 
 test('the filters narrow by Media and Mark; a card marked here stays', () => {

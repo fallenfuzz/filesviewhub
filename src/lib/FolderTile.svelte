@@ -1,6 +1,7 @@
 <script lang="ts">
   // A subfolder as a tile: up to four covers or frames from inside it and how many Works it holds (`decisions/2026/09/29/folder-shows-own-works-and-one-box-shape.md`).
   import type { Marks, Thumb, Work } from './model'
+  import { markOf } from './progress'
   import { thumbSrc } from './api'
   import { S } from './strings'
   import Icon, { type IconName } from './Icon.svelte'
@@ -29,8 +30,8 @@
     const k = Math.min(4, have.length)
     return Array.from({ length: k }, (_, i) => thumbs[have[Math.floor((i * have.length) / k)].id])
   })
-  const next = $derived(works.filter(w => marks.marks[w.id]?.m === 'next').length)
-  const done = $derived(works.filter(w => marks.marks[w.id]?.m === 'done').length)
+  const next = $derived(works.filter(w => markOf(marks, w.id)?.m === 'next').length)
+  const done = $derived(works.filter(w => markOf(marks, w.id)?.m === 'done').length)
 </script>
 
 <button class="card" class:compact onclick={onopen} title={path} style="--c:{color}" class:link={!!link} class:off

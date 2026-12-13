@@ -5,6 +5,7 @@
   import { relIn, size, type Catalog, type Info, type Marks, type Section, type Tab } from './model'
   import { KINDS, S, TOOL_USE } from './strings'
   import { candidates, nameOf, orphansOf, sectionOf } from './orphans'
+  import { held as heldIn, markOf, marked, ownTicks, ticked } from './progress'
   import FolderTree from './FolderTree.svelte'
   import LogView from './LogView.svelte'
   import Help from './Help.svelte'
@@ -112,11 +113,11 @@
   const setUi = () => run(async () => { await saveUi(); saved() })
   const orphans = $derived(orphansOf(catalog, marks))
   const live = $derived(new Set(catalog.sections.flatMap(s => s.works.map(w => w.id))))
-  const away = $derived(Object.keys(marks.marks).filter(id => !live.has(id) && sectionOf(catalog, id)?.online === false).length)
+  const away = $derived(marked(marks).filter(([id]) => !live.has(id) && sectionOf(catalog, id)?.online === false).length)
   const counts = $derived({
-    next: Object.entries(marks.marks).filter(([id, m]) => live.has(id) && m.m === 'next').length,
-    done: Object.entries(marks.marks).filter(([id, m]) => live.has(id) && m.m === 'done').length,
-    ticks: Object.entries(marks.ticks).filter(([id]) => live.has(id)).reduce((n, [, t]) => n + Object.keys(t).length, 0) - orphans.items.length,
+    next: marked(marks).filter(([id, m]) => live.has(id) && m.m === 'next').length,
+    done: marked(marks).filter(([id, m]) => live.has(id) && m.m === 'done').length,
+    ticks: ticked(marks).filter(([id]) => live.has(id)).reduce((n, [, t]) => n + Object.keys(t).length, 0) - orphans.items.length,
   })
   let finds = $state<Record<string, string>>({})
   /** A Work id as a person reads it: the Section's name and the path inside it. */
@@ -125,7 +126,7 @@
     return s ? `${s.name}/${relIn(id, s.id)}` : id.slice(id.indexOf(':') + 1)
   }
   function what(id: string) {
-    const m = marks.marks[id]?.m, n = Object.keys(marks.ticks[id] ?? {}).length
+    const m = markOf(marks, id)?.m, n = Object.keys(ownTicks(marks, id) ?? {}).length
     return [m === 'next' ? S.next : m === 'done' ? S.done : '', n ? S.nTicks(n) : ''].filter(Boolean).join(', ')
   }
   const titleOf = (id: string) => catalog.sections.flatMap(s => s.works).find(w => w.id === id)?.title ?? nameOf(id)
@@ -141,8 +142,7 @@
     marks = await api.forgetMarks(orphans.gone, orphans.items)
     say('marks', S.forgotten(n))
   })
-  const held = (m: Marks) =>
-    S.marksHeld(Object.keys(m.marks).length, Object.values(m.ticks).reduce((n, t) => n + Object.keys(t).length, 0), Object.keys(m.review ?? {}).length)
+  const held = (m: Marks) => { const h = heldIn(m); return S.marksHeld(h.marks, h.ticks, h.review) }
   const exportMarks = () => run(async () => {
     note = null
     const what = held(marks)

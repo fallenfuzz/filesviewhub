@@ -5,6 +5,7 @@
 // (`decisions/2026/12/12/each-section-has-its-own-stamp.md`). Plain TypeScript, no runes: a
 // window mirrors it in `store.svelte.ts`.
 import type { Catalog, Marks, Section, Thumb, Thumbs, Unlisted, Work } from './model'
+import { noMarks } from './progress'
 import { sectionOf, unpack, unpackUnlisted, type CUnlisted, type CWork, type Head, type Heads } from './packed'
 import { relsOf } from './rels'
 
@@ -55,7 +56,7 @@ export function findWork(sections: Section[], ids: string[], sid?: string): Foun
 
 export class CatalogStore {
   catalog: Catalog = { v: 1, sections: [] }
-  marks: Marks = { v: 2, marks: {}, ticks: {} }
+  marks: Marks = noMarks()
   thumbs: Record<string, Thumb> = {}
   thumbsLeft = 0
   /** Called after each change. */

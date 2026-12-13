@@ -4,11 +4,12 @@
 // seconds on a large Section. Thumbnails are added in place as batches arrive.
 import { api } from './api'
 import type { Catalog, Marks, Thumb } from './model'
+import { noMarks } from './progress'
 import { CatalogStore } from './store'
 
 class Held {
   catalog = $state.raw<Catalog>({ v: 1, sections: [] })
-  marks = $state.raw<Marks>({ v: 2, marks: {}, ticks: {} })
+  marks = $state.raw<Marks>(noMarks())
   thumbs = $state<Record<string, Thumb>>({})
   thumbsLeft = $state(0)
 }

@@ -80,8 +80,8 @@ Linux ships as an AppImage.
   catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); Section changes and their Undo in `lib/changes.ts`; the view levels of each kind and the views built in `lib/views.ts`; the
   cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
   views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
-  folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts` (checked against
-  `scripts/packed.fixture.json`); their made-up samples in
+  folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts`; Work progress, the only reader of
+  the Marks' shape, in `lib/progress.ts`; their made-up samples in
   `lib/Sample.svelte`; menu items built in `lib/Library.svelte` (Photos' years, months and Events
   too, handed to `lib/Photos.svelte`); Review is `lib/Review.svelte`, in its own window
   `lib/ReviewWindow.svelte` (`decisions/2026/10/27/review-has-its-own-window.md`); Choose a cover…

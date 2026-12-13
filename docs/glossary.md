@@ -172,6 +172,12 @@ the lesson they belong to. Unlisted files are not Works: they take no Mark or Ti
 screens call them Files not on a card.
 _Avoid_: hidden file, orphan, missing file
 
+**Work progress**:
+What a Work's Ticks and Mark add up to: its items done of how many, the next item with no Tick,
+the time of its latest Tick. The cards, the Work's dialog and the In progress list read it from one
+place (`src/lib/progress.ts`). Never stored.
+_Avoid_: status, completion
+
 **Orphaned Mark**:
 A Mark or Tick whose Work or item no longer exists in its Section, usually after a rename or move.
 Never matched automatically: the app suggests Works of the same name in the same

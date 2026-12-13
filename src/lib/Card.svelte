@@ -3,7 +3,8 @@
   // title with its year, how far along it is, its other formats, and where it lives.
   import { tick } from 'svelte'
   import type { Detail, Mark, Thumb, Work } from './model'
-  import { doneWord, firstFile, glued, hasDialog, mains, metaOf, place, size, span, tickable, tickKeys } from './model'
+  import { doneWord, firstFile, glued, hasDialog, mains, metaOf, place, size, span } from './model'
+  import { doneOf } from './progress'
   import { S } from './strings'
   import Tile from './Tile.svelte'
   import Icon from './Icon.svelte'
@@ -37,8 +38,8 @@
     onremovecover: (ids: string[]) => Promise<void>
   } = $props()
 
-  const keys = $derived(tickable(work) ? tickKeys(work) : [])
-  const ticked = $derived(ticks ? keys.filter(k => k in ticks).length : 0)
+  const progress = $derived(doneOf(work, ticks))
+  const ticked = $derived(progress.done)
   const meta = $derived(metaOf(work, details))
   const name = $derived(known ? byline(work.title, known) : { title: work.title, by: '', year: '' })
   const year = $derived(work.year ?? name.year)
@@ -122,7 +123,7 @@
   {#if work.taken}<p class="drives">{work.day_only ? S.timeUnknown : span(work)}</p>{/if}
   {#if review}<p class="rv" class:ok={review.done} title={review.done ? S.reviewDone : S.reviewTip(review.n)}>{review.done ? S.reviewed : S.toReview(review.n)}</p>{/if}
   {#if work.drives}<p class="drives">{S.onDrives(work.drives)}</p>{/if}
-  {#if ticked}<p class="status">{S.ofDone(ticked, keys.length, word)}</p>{/if}
+  {#if ticked}<p class="status">{S.ofDone(ticked, progress.of, word)}</p>{/if}
 {/snippet}
 {#snippet alsoLine()}
   {#if also.length || cc.length || code.length}
@@ -145,7 +146,7 @@
   <div class="row" class:done={mark?.m === 'done'} class:sel={selected}>
     <button class="hit" onclick={onopen} title={file} aria-label={hitLabel} aria-haspopup={hasDialog(work) ? 'dialog' : undefined}
       style="--ratio:{thumb && thumb.n < 2 ? `${thumb.w}/${thumb.h}` : '16/9'}">
-      <Tile {thumb} {color} title={work.title} progress={keys.length ? ticked / keys.length : 0} />
+      <Tile {thumb} {color} title={work.title} progress={progress.of ? ticked / progress.of : 0} />
       {#if selected}<span class="chk" aria-hidden="true">✓</span>{/if}
     </button>
     <div class="body">
@@ -176,7 +177,7 @@
     </div>
     <div class="lines">
       {@render status()}
-      {#if ticked}<span class="prog" aria-hidden="true"><i style="width:{ticked / keys.length * 100}%"></i></span>{/if}
+      {#if ticked}<span class="prog" aria-hidden="true"><i style="width:{ticked / progress.of * 100}%"></i></span>{/if}
       {@render alsoLine()}
       {@render where()}
     </div>

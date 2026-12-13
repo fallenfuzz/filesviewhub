@@ -27,7 +27,8 @@
   import type { Changes } from './changes'
   import { hideError, showError, showToast } from './toast.svelte'
   import { api } from './api'
-  import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size, ticksOf } from './model'
+  import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size } from './model'
+  import { anyOpened, lastTick as lastTickOf, markOf, openedAt as openedAtOf, ticksOf } from './progress'
   import { KINDS, S } from './strings'
   import { saveUi, setViews, ui } from './ui.svelte'
   import { LEVELS, picksFor, viewOf } from './views'
@@ -45,7 +46,7 @@
   import { diskOf as diskRel, folderKinds, homeOf, kindAt, othersOf, offerable, ownEvent, photoFolderOf, relsOf, viewFrom } from './folders.svelte'
   import { sectionOf } from './orphans'
   import { partsOf, shownIdOf } from './inside'
-  import { cardsIn, homeCounts, homeList, lastTick as lastTickOf, newestOf, openedAt as openedAtOf, passes as passesOf, shownCards, shownSections, type Card as Shown, type Filters } from './cards'
+  import { cardsIn, homeCounts, homeList, newestOf, passes as passesOf, shownCards, shownSections, type Card as Shown, type Filters } from './cards'
   import { Tree, type Sub } from './tree'
 
   let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, changes, onagain }: {
@@ -410,7 +411,7 @@
     if (t.link) return S.linkLine(t.link.kind === 'Photos' ? S.works(tileWorks(t.link).length, true) : S.works(countOf(t.link)))
     const d1 = folder.length + 1
     const subs = filtered ? new Set(t.works.filter(w => w.folder.length > d1).map(w => w.folder[d1])).size : t.subs
-    const n = t.every.filter(w => marks.marks[w.id]?.m === 'next').length, d = t.every.filter(w => marks.marks[w.id]?.m === 'done').length
+    const n = t.every.filter(w => markOf(marks, w.id)?.m === 'next').length, d = t.every.filter(w => markOf(marks, w.id)?.m === 'done').length
     // A Photos folder's years are no subfolders on disk.
     const e = evAt([...folder, t.name]).ev
     return [filtered ? S.someOf(t.works.length, t.every.length, e) : S.works(t.every.length, e), subs && !e ? S.subfolders(subs) : '',
@@ -704,7 +705,7 @@
   function pin(ws: Work[]) {
     for (const w of ws) if (!pinned.has(w.id)) {
       if (view.t === 'progress') pinned.set(w.id, lastTick(w, false))
-      else if (view.t === 'next' || view.t === 'done') pinned.set(w.id, marks.marks[w.id]?.at ?? 0)
+      else if (view.t === 'next' || view.t === 'done') pinned.set(w.id, markOf(marks, w.id)?.at ?? 0)
     }
     sticky = new Set([...sticky, ...ws.map(w => w.id)])
   }
@@ -761,9 +762,9 @@
   function manyItems(list: { w: Work }[]): MenuItem[] {
     const ws = list.map(x => x.w), n = ws.length
     const words = new Set(ws.map(doneWord)), word = words.size === 1 ? [...words][0] : S.done
-    const marked = ws.filter(w => marks.marks[w.id] || w.copies?.some(c => marks.marks[c])).length
+    const marked = ws.filter(w => markOf(marks, w.id) || w.copies?.some(c => markOf(marks, c))).length
     // Ticked when every card has it already, as one card's menu ticks its Mark.
-    const all = (m: string) => ws.every(w => marks.marks[w.id]?.m === m)
+    const all = (m: string) => ws.every(w => markOf(marks, w.id)?.m === m)
     return [
       { label: S.markMany(n, S.next), icon: 'star', checked: all('next'), run: () => markMany(ws, 'next') },
       { label: S.markMany(n, word), icon: 'done', checked: all('done'), run: () => markMany(ws, 'done') },
@@ -1022,7 +1023,7 @@
   /** A card's menu. In Photos (`inPhotos`) an event is in its place: Open is how that place opens
    * it, none where it is open already, `enter` says Enter opens it there too, and there is no Go to its folder. */
   function cardItems(w: Work, s: Section, inPhotos?: { open?: () => void; enter?: boolean }): MenuItem[] {
-    const m = marks.marks[w.id]?.m
+    const m = markOf(marks, w.id)?.m
     const shownHere = !!inPhotos || (view.t === 'section' && view.id === s.id && !view.all && folder.join('/') === w.folder.join('/'))
     const open = inPhotos ? inPhotos.open : () => onopen(w, s)
     return [
@@ -1042,7 +1043,7 @@
   const pageItems = (): MenuItem[] => inFolder && section ? placeItems(section, folder, true)
     : scope ? placeItems(scope.s, scope.f).filter(x => !('label' in x) || x.label !== S.unlistedTitle)
     : [{ label: S.refresh, icon: 'refresh', disabled: reading, run: () => onreread(null, []) },
-      ...(view.t === 'opened' ? [{ sep: true }, { label: S.clearOpened, icon: 'clear', disabled: !Object.keys(marks.opened ?? {}).length, run: onclearopened }] as MenuItem[] : [])]
+      ...(view.t === 'opened' ? [{ sep: true }, { label: S.clearOpened, icon: 'clear', disabled: !anyOpened(marks), run: onclearopened }] as MenuItem[] : [])]
   const MARKED = ['next', 'progress', 'done']
   /** What shows, by medium and by Mark, as File Explorer's Filter; the chips under the title say what is on. */
   function filterMenu(e: MouseEvent) {
@@ -1340,7 +1341,7 @@
       {@const th = thumbOf(w)}
       {@const book = kind !== 'Photos' && isBook(w) && (kind === 'Books' || !th || th.h > th.w)}
       <div class="cell" role="presentation" style:--ratio={book && !tall ? '3/4' : null} oncontextmenu={e => cardMenu(e, w, s)} onclickcapture={e => pick(e, w, s)} onmousedown={e => { if (e.shiftKey) e.preventDefault() }} onkeydown={e => pickKey(e, w, s)}>
-      <Card work={w} known={kind === 'Books' ? authorsOf(s) : book ? authorsOf(s, false) : null} color={color(s)} section={s.name} mark={marks.marks[w.id]} review={w.event ? reviewState([w], notes, marks) : null} selected={sel.size > 0 && sel.has(wkey(w, s))} ticks={ticksOf(w, marks)} thumb={th} {details} tall={tall || book}
+      <Card work={w} known={kind === 'Books' ? authorsOf(s) : book ? authorsOf(s, false) : null} color={color(s)} section={s.name} mark={markOf(marks, w.id)} review={w.event ? reviewState([w], notes, marks) : null} selected={sel.size > 0 && sel.has(wkey(w, s))} ticks={ticksOf(w, marks)} thumb={th} {details} tall={tall || book}
         compact={ui.size === 'compact'} path={!inFolder || everyBelow} from={inFolder ? shownSteps(w) : 0} band={!inFolder}
         onopen={() => onopen(w, s)} ondialog={() => onwork(w.id)} onmark={m => mark(w, m)} onfile={p => onfile(p, w)} ongo={f => openFolder(s, f)} onchoosecover={() => onchoosecover(coverOfWork(w))} {onremovecover} onreveal={() => onreveal(shownOf(w))} />
       </div>

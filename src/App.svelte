@@ -4,7 +4,7 @@
   import { held, store } from './lib/store.svelte'
   import { findWork } from './lib/store'
   import { shownSections } from './lib/cards'
-  import { ago, firstFile, hasDialog, keyIn, place, size, untickIds, markedIds, doneWord, tickAdds, ticksOf, COLORS, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
+  import { ago, firstFile, hasDialog, keyIn, place, size, doneWord, COLORS, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
   import { KINDS, S } from './lib/strings'
   import TitleBar from './lib/TitleBar.svelte'
   import FolderTree from './lib/FolderTree.svelte'
@@ -15,6 +15,7 @@
   import MoveAside from './lib/MoveAside.svelte'
   import { inReview, photoKey, placeOf, waitsAgain, type Notes } from './lib/review'
   import { orphansOf } from './lib/orphans'
+  import { isEmpty, markOf, markedIds, tickAdds, ticksOf, untickIds } from './lib/progress'
   import { adoptFolders, loadUi, saveUi, ui } from './lib/ui.svelte'
   import { ask } from './lib/ask.svelte'
   import AskBox from './lib/AskBox.svelte'
@@ -193,7 +194,7 @@
   }
   // Bringing an older copy's data (`decisions/2026/12/13/storeddata-files-are-versioned-and-brought-from-an-older-copy.md`):
   // offered while this copy has no folder and no mark; the app restarts once it is copied.
-  const fresh = $derived(!hasFolders && ![marks.marks, marks.ticks, marks.review ?? {}, marks.opened ?? {}].some(m => Object.keys(m).length))
+  const fresh = $derived(!hasFolders && isEmpty(marks))
   let bringing = $state(false)
   let copying = $state(false)
   async function bring() {
@@ -306,7 +307,7 @@
   async function markWorks(ws: Work[], m: 'next' | 'done' | null) {
     const at = Math.floor(Date.now() / 1000), now: Record<string, Mark | null> = {}, old: Record<string, Mark | null> = {}
     for (const w of ws) for (const id of m ? [w.id] : markedIds(w, marks)) {
-      const was = marks.marks[id] ?? null
+      const was = markOf(marks, id) ?? null
       if (m ? was?.m === m : !was) continue
       now[id] = m ? { m, at } : null; old[id] = was
     }
@@ -320,7 +321,7 @@
       showToast(m ? S.markedMany(n, m === 'next' ? S.next : word) : S.clearedMany(n), async () => {
         // Only the Marks still as this change left them: one changed since keeps its new Mark.
         const back = Object.fromEntries(Object.entries(old).filter(([id]) => {
-          const is = marks.marks[id], was = now[id]
+          const is = markOf(marks, id), was = now[id]
           return was ? is?.m === was.m && is.at === was.at : !is
         }))
         try { store.setMarks(await api.putMarks(back)) } catch (e) { showError(e); await store.loadMarks() }
@@ -489,7 +490,7 @@
 {/if}
 {#if opened}
   <WorkDialog work={opened.w} section={opened.s} color={COLORS[Math.max(0, catalog.sections.findIndex(s => s.id === opened!.s.id)) % COLORS.length]}
-    {thumbs} {details} mark={marks.marks[opened.w.id]} ticks={ticksOf(opened.w, marks) ?? {}} onmark={mark} ontick={tick}
+    {thumbs} {details} mark={markOf(marks, opened.w.id)} ticks={ticksOf(opened.w, marks) ?? {}} onmark={mark} ontick={tick}
     {notes} {marks} onreview={() => { if (opened) review([opened.w], opened.w.title) }}
     onfile={p => openFile(p, opened?.w)} onreveal={reveal} onclose={() => (opened = null)} />
 {/if}

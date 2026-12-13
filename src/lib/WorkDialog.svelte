@@ -6,6 +6,7 @@
   import { onMount } from 'svelte'
   import { api } from './api'
   import { clock, doneWord, glued, grid, keyOf, mains, metaOf, place, shownOf, size, tickable, tickKeys, unit, type Detail, type Item, type Mark, type Marks, type Section, type Thumb, type Work } from './model'
+  import { doneOf, nextItem } from './progress'
   import { asideIn, choiceOf, isSetAside, reviewState, type Notes } from './review'
   import { ask } from './ask.svelte'
   import { S } from './strings'
@@ -32,7 +33,7 @@
   let body: HTMLDivElement
   // Only a folder Work's lessons, tracks or titles take Ticks: a file's formats do not (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`).
   const all = $derived(tickable(work) ? tickKeys(work) : [])
-  const n = $derived(all.filter(k => k in ticks).length)
+  const n = $derived(doneOf(work, ticks).done)
   const word = $derived(doneWord(work))
   const isGrid = $derived(grid(work))
   const dirOf = (p: string) => p.replace(/[\\/][^\\/]*$/, '')
@@ -67,7 +68,8 @@
   })
   // A course's main button: its first lesson with no Tick, by number.
   const lessons = $derived(isGrid || all.length < 2 ? [] : groups.flatMap(g => g.lessons).sort((a, b) => a.no - b.no))
-  const resume = $derived(n < all.length ? lessons.find(l => !(keyOf(l.i) in ticks)) : undefined)
+  const next = $derived(lessons.length ? nextItem(work, ticks) : undefined)
+  const resume = $derived(next && lessons.find(l => keyOf(l.i) === keyOf(next)))
   /** A part's heading line: its time, when every lesson's length is known, and how many are
    *  ticked: "57 min · 1 of 4". */
   function sumOf(ls: Lesson[]): string {

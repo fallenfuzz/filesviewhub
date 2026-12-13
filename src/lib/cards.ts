@@ -3,7 +3,8 @@
 // module (`scripts/cards.test.mjs`): `Library.svelte` passes the catalog, the Marks and the view
 // in and draws what comes out.
 import type { Catalog, Marks, Section, Work } from './model'
-import { keptOf, relIn, tickable, tickKeys, ticksOf } from './model'
+import { relIn } from './model'
+import { keptOf, lastTick, markOf, openedAt } from './progress'
 import { insideOf, partsOf, type Inside } from './inside'
 import { byPlace, score, words } from './search'
 
@@ -58,25 +59,6 @@ function joined(home: Section[], marks: () => Marks): Work[] {
 /** Every card of the shown Sections, Section by Section in reading order. */
 export const cardsIn = (sections: Section[]): Card[] => sections.flatMap(s => s.works.map(w => ({ w, s })))
 
-/** When a Work, or a copy of it on another drive, was last opened from the app; 0 for never. */
-export function openedAt(w: Work, marks: Marks) {
-  const o = marks.opened
-  if (!o) return 0
-  let t = o[w.id] ?? 0
-  for (const c of w.copies ?? []) t = Math.max(t, o[c] ?? 0)
-  return t
-}
-
-/** In progress: a Work with some of its items ticked and no Done mark; one with every item
- * ticked stays until it is marked Done. The time of its latest Tick, or -1 when it is not in
- * progress; `done` false leaves the Done mark out. */
-export function lastTick(w: Work, marks: Marks, done = true) {
-  const t = ticksOf(w, marks)
-  if (!t || (done && marks.marks[w.id]?.m === 'done') || !tickable(w)) return -1
-  const on = tickKeys(w).filter(k => k in t)
-  return on.length ? Math.max(...on.map(k => t[k] ?? 0)) : -1
-}
-
 /** What narrows the cards: a Media, a Mark, the search (trimmed). `sticky`: Works marked while the
  * view is open, which stay in it; `pinned`: the time each of those keeps its place by. */
 export interface Filters {
@@ -86,7 +68,7 @@ export interface Filters {
 
 /** Whether a card passes the Media and Mark filters. */
 export const passes = (w: Work, marks: Marks, f: Filters) =>
-  (!f.medium || w.media.includes(f.medium)) && (!f.mark || marks.marks[w.id]?.m === f.mark || f.sticky.has(w.id))
+  (!f.medium || w.media.includes(f.medium)) && (!f.mark || markOf(marks, w.id)?.m === f.mark || f.sticky.has(w.id))
 
 /** Home's list `t` before the filters, in its own order: newest Mark, latest Tick, newest added
  * or last opened first. A card marked here keeps the place it had (`pinned`) and stays on its
@@ -94,7 +76,7 @@ export const passes = (w: Work, marks: Marks, f: Filters) =>
 export function homeList(all: Card[], marks: Marks, t: HomeList, f: Pick<Filters, 'sticky' | 'pinned'>): Card[] {
   const newestFirst = (rows: { x: Card; t: number }[]) => rows.sort((a, b) => b.t - a.t).map(r => r.x)
   if (t === 'next' || t === 'done')
-    return newestFirst(all.filter(({ w }) => marks.marks[w.id]?.m === t || f.sticky.has(w.id)).map(x => ({ x, t: f.pinned.get(x.w.id) ?? marks.marks[x.w.id]?.at ?? 0 })))
+    return newestFirst(all.filter(({ w }) => markOf(marks, w.id)?.m === t || f.sticky.has(w.id)).map(x => ({ x, t: f.pinned.get(x.w.id) ?? markOf(marks, x.w.id)?.at ?? 0 })))
   if (t === 'progress')
     return newestFirst(all.map(x => ({ x, t: f.pinned.get(x.w.id) ?? lastTick(x.w, marks) })).filter(r => r.t >= 0 || f.sticky.has(r.x.w.id)))
   if (t === 'added') return [...all].sort((a, b) => b.w.added - a.w.added).slice(0, RECENT)
@@ -126,7 +108,7 @@ export function shownCards(base: Card[], all: Card[], marks: Marks, f: Filters, 
 export function homeCounts(all: Card[], marks: Marks) {
   let next = 0, done = 0, progress = 0
   for (const { w } of all) {
-    const m = marks.marks[w.id]?.m
+    const m = markOf(marks, w.id)?.m
     if (m === 'next') next++
     else if (m === 'done') done++
     if (lastTick(w, marks) >= 0) progress++

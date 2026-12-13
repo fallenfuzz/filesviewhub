@@ -1,0 +1,83 @@
+// Work progress: what the person keeps on each Work in Marks (its Mark, Ticks and time opened)
+// and what they add up to (items done, the next item, the last Tick). The only page module that
+// reads the Marks' shape: the cards, the dialog, Home's lists and Settings read it through here.
+// A plain module (no runes), so `npm test` loads it (`scripts/progress.test.mjs`).
+import { keyOf, mains, tickable, tickKeys, type Item, type Mark, type Marks, type Work } from './model'
+
+/** Marks with nothing kept. */
+export const noMarks = (): Marks => ({ v: 2, marks: {}, ticks: {} })
+
+/** A Work's own Mark, by its id. */
+export const markOf = (m: Marks, id: string): Mark | undefined => m.marks[id]
+/** A Work's own Ticks, by its id: each ticked item's Tick key with when it was ticked. */
+export const ownTicks = (m: Marks, id: string): Record<string, number> | undefined => m.ticks[id]
+/** Every Work with a Mark, as [Work id, Mark]. */
+export const marked = (m: Marks): [string, Mark][] => Object.entries(m.marks)
+/** Every Work with Ticks, as [Work id, Ticks]. */
+export const ticked = (m: Marks): [string, Record<string, number>][] => Object.entries(m.ticks)
+/** Some Work was opened from the app: Home's Recently opened has something to clear. */
+export const anyOpened = (m: Marks) => Object.keys(m.opened ?? {}).length > 0
+/** How many Marks, ticked items and Review choices are kept. */
+export const held = (m: Marks) => ({
+  marks: Object.keys(m.marks).length,
+  ticks: Object.values(m.ticks).reduce((n, t) => n + Object.keys(t).length, 0),
+  review: Object.keys(m.review ?? {}).length,
+})
+/** Nothing kept at all: no Mark, Tick, Review choice or time opened. */
+export const isEmpty = (m: Marks) => { const h = held(m); return !h.marks && !h.ticks && !h.review && !anyOpened(m) }
+
+/** Of copies of one Work in a merged Section, the id a card keeps: the copy with the newest Mark,
+ * else the first, so the last Mark the person set is the one it shows. */
+export function keptOf(ids: string[], m: Marks): string {
+  let kept = ids[0], at = -Infinity
+  for (const id of ids) { const x = m.marks[id]; if (x && x.at > at) { kept = id; at = x.at } }
+  return kept
+}
+/** A Work's Ticks: in a merged Section, those of every copy of it, each at its earliest date as
+ * a backup's are. A Work with no copies gets its own record, not a new one. */
+export function ticksOf(w: Work, m: Marks): Record<string, number> | undefined {
+  if (!w.copies?.length) return m.ticks[w.id]
+  let out: Record<string, number> | undefined
+  for (const id of [w.id, ...w.copies]) for (const [k, at] of Object.entries(m.ticks[id] ?? {})) {
+    out ??= {}
+    out[k] = k in out ? Math.min(out[k], at) : at
+  }
+  return out
+}
+/** The ids clearing a Work's Mark writes to: its own, and each copy with a Mark. */
+export const markedIds = (w: Work, m: Marks) => [w.id, ...(w.copies ?? []).filter(c => m.marks[c])]
+/** The items a Tick writes to a Work's own id: those it and its copies have not ticked yet. */
+export const tickAdds = (w: Work, keys: string[], m: Marks) => { const t = ticksOf(w, m) ?? {}; return keys.filter(k => !(k in t)) }
+/** The ids an untick of these items writes to: the Work's own, and each copy that has any of them. */
+export const untickIds = (w: Work, keys: string[], m: Marks) =>
+  [w.id, ...(w.copies ?? []).filter(c => keys.some(k => k in (m.ticks[c] ?? {})))]
+
+/** When a Work, or a copy of it on another drive, was last opened from the app; 0 for never. */
+export function openedAt(w: Work, m: Marks) {
+  const o = m.opened
+  if (!o) return 0
+  let t = o[w.id] ?? 0
+  for (const c of w.copies ?? []) t = Math.max(t, o[c] ?? 0)
+  return t
+}
+
+/** In progress: a Work with some of its items ticked and no Done mark; one with every item
+ * ticked stays until it is marked Done. The time of its latest Tick, or -1 when it is not in
+ * progress; `done` false leaves the Done mark out. */
+export function lastTick(w: Work, m: Marks, done = true) {
+  const t = ticksOf(w, m)
+  if (!t || (done && m.marks[w.id]?.m === 'done') || !tickable(w)) return -1
+  const on = tickKeys(w).filter(k => k in t)
+  return on.length ? Math.max(...on.map(k => t[k] ?? 0)) : -1
+}
+
+/** A Work's items done: its Tick keys ticked, of how many. Only a folder Work's lessons, tracks
+ * or titles take Ticks (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`); any other
+ * Work has none. */
+export function doneOf(w: Work, ticks: Record<string, number> | undefined) {
+  const keys = tickable(w) ? tickKeys(w) : []
+  return { done: ticks ? keys.filter(k => k in ticks).length : 0, of: keys.length }
+}
+/** The next item: a Work's first main item with no Tick, in its own order; none once all are ticked. */
+export const nextItem = (w: Work, ticks: Record<string, number>): Item | undefined =>
+  mains(w).find(i => !(keyOf(i) in ticks))

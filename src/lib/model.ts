@@ -242,31 +242,6 @@ export const natural = new Intl.Collator(undefined, { numeric: true, sensitivity
 export const keyOf = (i: Item) => i.key || i.rel
 /** A Work's Tick keys, once each: a lesson's video and handout share one. */
 export const tickKeys = (w: Work) => [...new Set(mains(w).map(keyOf))]
-/** Of copies of one Work in a merged Section, the id a card keeps: the copy with the newest Mark,
- * else the first, so the last Mark the person set is the one it shows. */
-export function keptOf(ids: string[], m: Marks): string {
-  let kept = ids[0], at = -Infinity
-  for (const id of ids) { const x = m.marks[id]; if (x && x.at > at) { kept = id; at = x.at } }
-  return kept
-}
-/** A Work's Ticks: in a merged Section, those of every copy of it, each at its earliest date as
- * a backup's are. A Work with no copies gets its own record, not a new one. */
-export function ticksOf(w: Work, m: Marks): Record<string, number> | undefined {
-  if (!w.copies?.length) return m.ticks[w.id]
-  let out: Record<string, number> | undefined
-  for (const id of [w.id, ...w.copies]) for (const [k, at] of Object.entries(m.ticks[id] ?? {})) {
-    out ??= {}
-    out[k] = k in out ? Math.min(out[k], at) : at
-  }
-  return out
-}
-/** The ids clearing a Work's Mark writes to: its own, and each copy with a Mark. */
-export const markedIds = (w: Work, m: Marks) => [w.id, ...(w.copies ?? []).filter(c => m.marks[c])]
-/** The items a Tick writes to a Work's own id: those it and its copies have not ticked yet. */
-export const tickAdds = (w: Work, keys: string[], m: Marks) => { const t = ticksOf(w, m) ?? {}; return keys.filter(k => !(k in t)) }
-/** The ids an untick of these items writes to: the Work's own, and each copy that has any of them. */
-export const untickIds = (w: Work, keys: string[], m: Marks) =>
-  [w.id, ...(w.copies ?? []).filter(c => keys.some(k => k in (m.ticks[c] ?? {})))]
 
 export function size(n: number): string {
   if (n < 1024) return `${n} B`
