@@ -6,9 +6,9 @@
 
 use crate::{AppState, checked_file, scan, store};
 use std::io::{Read, Seek, SeekFrom};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::Manager;
@@ -80,6 +80,79 @@ static FAILED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 static READING: Mutex<Vec<(u64, String, Instant)>> = Mutex::new(Vec::new());
 static READS: AtomicU64 = AtomicU64::new(0);
 
+/// How long a read waits before the drive counts as hung: a later request for the same file is
+/// refused at once (503), and `media_state` does not read it again.
+const HUNG: Duration = Duration::from_secs(5);
+
+fn hung(path: &str) -> bool {
+    lock(&READING).iter().any(|(_, p, at)| p == path && at.elapsed() > HUNG)
+}
+
+/// The threads the `media:` scheme reads on. A drive gone mid-read can hold one for 400-480 s on
+/// Windows, so their number is capped and a request past the cap waits in line, holding no thread.
+static POOL: Pool = Pool::new(4);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// A capped set of threads, started as requests need them and kept for later ones.
+pub struct Pool {
+    max: usize,
+    /// The jobs waiting, the threads started and how many of them wait for a job.
+    line: Mutex<(VecDeque<Job>, usize, usize)>,
+    ready: Condvar,
+}
+
+impl Pool {
+    pub const fn new(max: usize) -> Self {
+        Pool { max, line: Mutex::new((VecDeque::new(), 0, 0)), ready: Condvar::new() }
+    }
+
+    /// Runs `job` on one of the threads, starting one if none waits and the cap allows.
+    pub fn run(&'static self, job: impl FnOnce() + Send + 'static) {
+        let mut l = lock(&self.line);
+        l.0.push_back(Box::new(job));
+        if l.2 == 0 && l.1 < self.max {
+            l.1 += 1;
+            std::thread::spawn(move || self.work());
+        } else {
+            self.ready.notify_one();
+        }
+    }
+
+    fn work(&self) {
+        loop {
+            let job = {
+                let mut l = lock(&self.line);
+                loop {
+                    if let Some(j) = l.0.pop_front() {
+                        break j;
+                    }
+                    l.2 += 1;
+                    l = self.ready.wait(l).unwrap_or_else(|e| e.into_inner());
+                    l.2 -= 1;
+                }
+            };
+            // A job that panics must not take its thread out of the count.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        }
+    }
+}
+
+/// Answers one request of the `media:` scheme on `POOL`; at once, with no thread, when a read of
+/// the same file already hangs.
+pub fn serve(app: tauri::AppHandle, path: String, range: Option<String>, responder: tauri::UriSchemeResponder) {
+    if hung(&path) {
+        responder.respond(refused(&path));
+        return;
+    }
+    POOL.run(move || responder.respond(respond(&app, &path, range.as_deref())));
+}
+
+fn refused(path: &str) -> tauri::http::Response<Vec<u8>> {
+    log::info!("not read again while a read hangs: {path}");
+    tauri::http::Response::builder().status(503).body(vec![]).unwrap()
+}
+
 /// Files only in the cloud the person agreed to download by playing them (`approve`); any other is
 /// refused, so the player never makes the cloud app download a file by itself.
 static APPROVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -110,7 +183,7 @@ fn served(state: &AppState, path: &str) -> Option<String> {
 }
 
 /// One response of the `media:` scheme for the file at `path` (percent-decoded), read on the
-/// caller's thread.
+/// caller's thread (`serve` gives it one of `POOL`'s).
 pub fn respond(app: &tauri::AppHandle, path: &str, range_header: Option<&str>) -> tauri::http::Response<Vec<u8>> {
     let state = app.state::<AppState>();
     let res = tauri::http::Response::builder().header("Accept-Ranges", "bytes");
@@ -118,6 +191,10 @@ pub fn respond(app: &tauri::AppHandle, path: &str, range_header: Option<&str>) -
     let ext = crate::type_of(path);
     if !matches!(scan::class_of(&ext), Some(scan::Class::Video | scan::Class::Audio)) {
         return status(403);
+    }
+    // A request that waited in line behind the read that hangs.
+    if hung(path) {
+        return refused(path);
     }
     // The check reads the drive too, so a drive gone can hang it as long as the read.
     let n = READS.fetch_add(1, Ordering::Relaxed);
@@ -236,7 +313,7 @@ fn state_of(state: &AppState, path: &str) -> Result<State, String> {
     // drive failing: a drive's cache can still give its start, so it is not read again, and no
     // program is started on it. Otherwise a first byte read proves the drive answers.
     let failed = lock(&FAILED).take_if(|(p, _)| p == path).is_some();
-    let hung = lock(&READING).iter().any(|(_, p, at)| p == path && at.elapsed() > Duration::from_secs(5));
+    let hung = hung(path);
     let mut one = [0u8; 1];
     let readable = !failed && !hung && std::fs::File::open(store::named(Path::new(&real))).and_then(|mut f| f.read(&mut one)).is_ok();
     let there = std::fs::metadata(store::named(Path::new(&real))).is_ok();
@@ -347,6 +424,39 @@ mod tests {
         approve("D:\\c\\agreed.mp4");
         assert!(approved("D:\\c\\agreed.mp4"));
         assert!(!approved("D:\\c\\other.mp4"));
+    }
+
+    #[test]
+    fn the_pool_runs_no_more_than_its_cap_at_once_and_reuses_its_threads() {
+        use std::sync::atomic::AtomicUsize;
+        static P: Pool = Pool::new(2);
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        let (done, all) = std::sync::mpsc::channel();
+        for _ in 0..8 {
+            let done = done.clone();
+            P.run(move || {
+                let n = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+                MOST.fetch_max(n, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                NOW.fetch_sub(1, Ordering::SeqCst);
+                done.send(std::thread::current().id()).unwrap();
+            });
+        }
+        let ids: HashSet<_> = (0..8).map(|_| all.recv_timeout(Duration::from_secs(10)).unwrap()).collect();
+        assert_eq!(MOST.load(Ordering::SeqCst), 2);
+        assert!(ids.len() <= 2);
+        assert_eq!(lock(&P.line).1, 2);
+    }
+
+    #[test]
+    fn a_job_that_panics_keeps_its_thread() {
+        static P: Pool = Pool::new(1);
+        P.run(|| panic!("a read gone wrong"));
+        let (done, ran) = std::sync::mpsc::channel();
+        P.run(move || done.send(()).unwrap());
+        ran.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(lock(&P.line).1, 1);
     }
 
     #[test]

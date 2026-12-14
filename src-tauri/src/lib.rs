@@ -2006,7 +2006,7 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             let path = percent_decode(req.uri().path().trim_start_matches('/'));
             let range = req.headers().get("range").and_then(|r| r.to_str().ok()).map(str::to_string);
-            std::thread::spawn(move || responder.respond(media::respond(&app, &path, range.as_deref())));
+            media::serve(app, path, range, responder);
         })
         .manage(state)
         .setup(move |app| {
