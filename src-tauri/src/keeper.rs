@@ -580,7 +580,11 @@ mod tests {
         /// The Section whose first progress waits until `open`.
         hold: Mutex<Option<String>>,
         held: Mutex<bool>,
+        /// Wakes the read waiting at the gate; waits only with `hold`.
         gate: Condvar,
+        /// Wakes the test waiting for a read at the gate; waits only with `held`. One Condvar
+        /// for both locks panics on macOS, whose Condvar allows one mutex only (#40).
+        reached: Condvar,
     }
 
     impl Told {
@@ -591,7 +595,7 @@ mod tests {
         fn wait_held(&self) {
             let mut h = self.held.lock().unwrap();
             while !*h {
-                h = self.gate.wait(h).unwrap();
+                h = self.reached.wait(h).unwrap();
             }
         }
         fn open(&self) {
@@ -614,7 +618,7 @@ mod tests {
             let t = &self.0;
             if t.hold.lock().unwrap().as_deref() == Some(section) {
                 *t.held.lock().unwrap() = true;
-                t.gate.notify_all();
+                t.reached.notify_all();
                 let mut h = t.hold.lock().unwrap();
                 while h.as_deref() == Some(section) {
                     h = t.gate.wait(h).unwrap();
@@ -636,6 +640,16 @@ mod tests {
         let settings = Settings { folders, ..Default::default() };
         let k = Keeper::new(place.data(), settings, Catalog::default(), Box::new(move || drives.lock().unwrap().clone()), Box::new(Shared(told.clone())));
         (Arc::new(k), told)
+    }
+
+    /// Waits until `done`, failing after 30 s: a read that panicked never gets there, and the
+    /// test would spin until the CI job's timeout.
+    fn until(done: impl Fn() -> bool) {
+        let start = std::time::Instant::now();
+        while !done() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(30), "still waiting after 30 s");
+            std::thread::yield_now();
+        }
     }
 
     fn names(k: &Keeper) -> Vec<String> {
@@ -680,9 +694,7 @@ mod tests {
             let k = k.clone();
             move || k.read(Some("00000001:Comics".into()), None)
         });
-        while k.waiting.load(Ordering::SeqCst) < 2 {
-            std::thread::yield_now();
-        }
+        until(|| k.waiting.load(Ordering::SeqCst) >= 2);
         assert_eq!(k.forget("00000001:Books"), Err(READING.into()));
         assert!(k.mark_away(&drives::Present::default(), 1).unwrap().ids.is_empty(), "the read decides");
         assert_eq!(k.rename("00000001:Books", Some("Mine".into())), Err(READING.into()));
@@ -715,9 +727,7 @@ mod tests {
         })).collect();
         // One waits with a ticket, the other joins it.
         let asked_now = || k.queue.lock().unwrap().asked.iter().map(|a| 1 + a.joined).sum::<usize>();
-        while asked_now() < 3 {
-            std::thread::yield_now();
-        }
+        until(|| asked_now() >= 3);
         told.open();
         running.join().unwrap().unwrap();
         for a in asked {
