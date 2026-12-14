@@ -4,7 +4,7 @@
   import { held, store } from './lib/store.svelte'
   import { findWork } from './lib/store'
   import { shownSections } from './lib/cards'
-  import { ago, firstFile, hasDialog, keyIn, place, size, doneWord, COLORS, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
+  import { ago, firstFile, hasDialog, keyIn, place, size, doneWord, COLORS, tickable, type Kind, type Detail, type Item, type Mark, type Marks, type Section, type Suggestion, type Work, type Info, type PhotoPlace, type MoveScope, type Thumbs, type Tab, type CoverTarget, type Chosen } from './lib/model'
   import { KINDS, S } from './lib/strings'
   import TitleBar from './lib/TitleBar.svelte'
   import FolderTree from './lib/FolderTree.svelte'
@@ -15,7 +15,7 @@
   import MoveAside from './lib/MoveAside.svelte'
   import { inReview, photoKey, placeOf, waitsAgain, type Notes } from './lib/review'
   import { orphansOf } from './lib/orphans'
-  import { isEmpty, markOf, markedIds, tickAdds, ticksOf, untickIds } from './lib/progress'
+  import { isEmpty, keepsPlace, markOf, markedIds, placeKey, positionIds, startOf, tickAdds, ticksOf, untickIds } from './lib/progress'
   import { adoptFolders, loadUi, saveUi, ui } from './lib/ui.svelte'
   import { ask } from './lib/ask.svelte'
   import AskBox from './lib/AskBox.svelte'
@@ -26,7 +26,8 @@
   import { Changes, folderId } from './lib/changes'
   import ToastBox from './lib/ToastBox.svelte'
   import Player, { type Playing } from './lib/Player.svelte'
-  import { startAt, takesTicks } from './lib/playlist'
+  import { atEnd, startAt, takesTicks } from './lib/playlist'
+  import { PlaceSaver } from './lib/playsave'
   import { playback } from './lib/playback'
   import { hideError, hideToast, showError, showToast } from './lib/toast.svelte'
 
@@ -281,7 +282,16 @@
     const s = startAt(w, path) ?? { queue: [alone], at: 0 }
     playNext = (await api.settings()).play_next
     opened = null
-    playing = { ...s, title: w?.title ?? s.queue[0].title, ticks: takesTicks(w) && s.queue.length > 1 }
+    playing = { ...s, title: w?.title ?? s.queue[0].title, ticks: takesTicks(w) && s.queue.length > 1, work: w && !w.event ? w : undefined }
+  }
+  const places = new PlaceSaver((id, r) => store.setRecord(id, r))
+  /** The player stopped in item `i` of Work `w` (`decisions/2026/12/14/the-player-keeps-where-the-person-stopped.md`):
+   * at its end the item is ticked in a Work that takes Ticks, never marked; elsewhere its position is kept. */
+  function keepPlace(w: Work, i: Item, at: number, length: number, ended: boolean, playing: boolean) {
+    if (!keepsPlace(w, i)) return
+    const key = placeKey(w, i)
+    const end = atEnd({ at, length, ended, playing })
+    places.put(`${w.id}\n${key}`, w.id, end ? () => api.endItem(w.id, key, tickable(w)) : () => api.setPosition(w.id, key, i.rel, at, i.size), end)
   }
   /** The player could not play `i`: a drive away or a file gone says so and opens nothing; a file
    * that can be read opens in the system's program when the person `chosen` it and its format
@@ -525,13 +535,16 @@
   {:else}
     <Library bind:this={lib} {catalog} {marks} {thumbs} {details} bind:query onopen={openWork} onmark={markWork} onmarkmany={markWorks} onfile={openFile} onclearopened={clearOpened} onreveal={reveal} onkind={sectionSettings}
       {notes} {shotsLeft} onreview={review} onmove={(p, scope) => (movingAside = { place: p, scope })}
-      onfolder={folderSettings} reading={!!reading} onreread={rescan} onrethumb={rethumb} onchoosecover={t => (coverFor = t)} onremovecover={removeCover} onsettings={t => (settingsTab = t)} onforget={forget} onwork={openById} {changes} onagain={reviewAgain} />
+      onfolder={folderSettings} reading={!!reading} onreread={rescan} onrethumb={rethumb} onchoosecover={t => (coverFor = t)} onremovecover={removeCover} onsettings={t => (settingsTab = t)} onforget={forget} onwork={openById} {changes} onagain={reviewAgain}
+      onunplace={async w => { try { store.setMarks(await api.forgetPositions(positionIds(w, marks))) } catch (e) { showError(e) } }} />
   {/if}
   {#if playing}
     {#key playing}
       <Player bind:playing bind:next={() => playNext, v => { playNext = v; api.setPlayNext(v).catch(showError) }} onclose={() => (playing = null)}
         onfail={(i, why, chosen, drive) => { const was = playing; playing = null; playFailed(i, why, chosen, drive, () => { if (was) playing = { ...was } }) }}
-        onstopped={() => showToast(S.playedStopped)} />
+        onstopped={() => showToast(S.playedStopped)}
+        startAt={i => (playing?.work ? startOf(playing.work, i, marks) : 0)}
+        onplace={keepPlace} />
     {/key}
   {/if}
   <footer bind:this={bar}>

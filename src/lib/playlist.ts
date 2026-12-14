@@ -48,3 +48,10 @@ export function failure(v: { error: number | null; video: boolean; picture: bool
   if (v.played >= 1 && v.frames === 0) return 'no frame drawn after 1 s'
   return null
 }
+
+/** Whether the player stopped at an item's end: it played to the end, or it was paused or closed
+ * in the last 10 s of an item over a minute; a save while it still `playing` is never the end. The
+ * end ticks the item in a Work that takes Ticks (`marks.rs` `finish`). */
+export function atEnd(s: { at: number; length: number; ended: boolean; playing?: boolean }): boolean {
+  return s.ended || (!s.playing && s.length > 60 && s.length - s.at <= 10)
+}

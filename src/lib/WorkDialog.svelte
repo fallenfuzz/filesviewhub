@@ -6,7 +6,7 @@
   import { onMount } from 'svelte'
   import { api } from './api'
   import { clock, doneWord, glued, grid, keyOf, mains, metaOf, place, shownOf, size, tickable, tickKeys, unit, type Detail, type Item, type Mark, type Marks, type Section, type Thumb, type Work } from './model'
-  import { doneOf, nextItem } from './progress'
+  import { doneOf, positionsOf, resumeOf, timeLeft } from './progress'
   import { asideIn, choiceOf, isSetAside, reviewState, type Notes } from './review'
   import { ask } from './ask.svelte'
   import { S } from './strings'
@@ -66,17 +66,22 @@
     const sorted = order.sort((a, b) => (a === '' ? -1 : b === '' ? 1 : 0))
     return sorted.map(g => ({ name: g, ...by.get(g)! }))
   })
-  // A course's main button: its first lesson with no Tick, by number.
+  // A course's main button: the lesson where the person stopped, else its first lesson with no Tick, by number.
   const lessons = $derived(isGrid || all.length < 2 ? [] : groups.flatMap(g => g.lessons).sort((a, b) => a.no - b.no))
-  const next = $derived(lessons.length ? nextItem(work, ticks) : undefined)
+  const next = $derived(lessons.length ? resumeOf(work, marks)?.item : undefined)
   const resume = $derived(next && lessons.find(l => keyOf(l.i) === keyOf(next)))
+  /** Stopped in some lesson: the button says Continue before any Tick. */
+  const stopped = $derived(Object.keys(positionsOf(work, marks)).length > 0)
+  /** Part way through: the button says Continue; with every lesson ticked it starts again. */
+  const going = $derived((n > 0 && n < all.length) || stopped)
+  const left = $derived(all.length ? timeLeft(work, marks, details) : undefined)
   /** A part's heading line: its time, when every lesson's length is known, and how many are
    *  ticked: "57 min · 1 of 4". */
   function sumOf(ls: Lesson[]): string {
     const secs = ls.every(l => details[l.i.path]?.s) ? ls.reduce((a, l) => a + details[l.i.path].s!, 0) : 0
     return [secs && S.minutes(secs), S.partOf(ls.filter(l => keyOf(l.i) in ticks).length, ls.length)].filter(Boolean).join(' · ')
   }
-  const goLabel = $derived(resume ? (n ? S.continueAt(resume.no) + glued(resume.i.title) : S.startAt(unit(work), resume.no)) : '')
+  const goLabel = $derived(resume ? (going ? S.continueAt(resume.no) + glued(resume.i.title) : S.startAt(unit(work), resume.no)) : '')
   const code = $derived(work.items.filter(i => i.role === 'code'))
   const unlisted = $derived(ui.unlisted ? (section.unlisted ?? []).filter(u => u.work === work.id) : [])
 
@@ -127,11 +132,11 @@
     {/if}
     {#if !work.event}
     <div class="tools">
-      {#if resume}<button class="btn primary go" onclick={() => onfile(resume.i.path)} title={goLabel}>{#if n}{S.continueAt(resume.no)}<bdi dir="auto">{glued(resume.i.title)}</bdi>{:else}{S.startAt(unit(work), resume.no)}{/if}</button>{/if}
+      {#if resume}<button class="btn primary go" onclick={() => onfile(next!.path)} title={goLabel}>{#if going}{S.continueAt(resume.no)}<bdi dir="auto">{glued(resume.i.title)}</bdi>{:else}{S.startAt(unit(work), resume.no)}{/if}</button>{/if}
       <button class="btn next" class:on={mark?.m === 'next'} aria-pressed={mark?.m === 'next'} title={since} onclick={markBtn('next')}>{S.next}</button>
       <button class="btn done" class:on={mark?.m === 'done'} aria-pressed={mark?.m === 'done'} title={since} onclick={markBtn('done')}>{word}</button>
       {#if all.length}
-        <span class="prog">{S.ofDone(n, all.length, word)}.</span>
+        <span class="prog">{S.ofDone(n, all.length, word)}.{#if left}{' '}{S.timeLeft(S.minutes(left))}.{/if}</span>
         {#if n < all.length}<button class="btn" onclick={() => ontick(all, true)}>{S.tickAll(word)}</button>{/if}
         {#if n}<button class="btn" onclick={async () => await ask(S.clearTicksSure(word, work.title), S.clearTicks, true) && ontick(all, false)}>{S.clearTicks}</button>{/if}
         {#if n === all.length && mark?.m !== 'done'}<button class="btn primary" onclick={() => onmark('done')}>{S.markDone(work.title, word)}</button>{/if}

@@ -153,14 +153,15 @@ _Avoid_: status, flag, bookmark, progress
 
 **Tick**:
 Done on one item inside a Work (a lesson, a track, a title in a collection), set by hand in the
-Work's dialog and belonging to that Work, never read as a Mark. Ticks show progress; ticking every
-item offers the Work's Mark but never sets it. A Tick remembers when it was set.
+Work's dialog, or by the player when the item is played to its end, and belonging to that Work,
+never read as a Mark. Ticking every item offers the Work's Mark but never sets it. A Tick
+remembers when it was set, and ends the item's position.
 _Avoid_: checkbox, sub-mark
 
 **In progress**:
-A Work with at least one Tick on an item it still has and no Done Mark, whatever its Next Mark. A
-Work with every item ticked stays In progress until it is marked Done. Never stored: it follows from
-the Ticks and the Mark. The In progress list shows the latest-ticked first.
+A Work with at least one Tick on an item it still has, or a position that holds, and no Done
+Mark, whatever its Next Mark. A Work with every item ticked stays In progress until it is marked
+Done. Never stored. The list shows the latest first; Remove from In progress drops the positions.
 _Avoid_: started, continue, partly done
 
 **Unlisted file**:
@@ -173,15 +174,16 @@ screens call them Files not on a card.
 _Avoid_: hidden file, orphan, missing file
 
 **Work record**:
-What the person keeps on one Work in Marks: its Mark, its Ticks and when it was last opened, and
-any later field such as a note. Moving, merging, renaming and forgetting take the whole record. Every
-field but the time opened keeps a gone Work as an Orphaned Mark (`src-tauri/src/marks.rs`).
+What the person keeps on one Work in Marks: its Mark, its Ticks, when it was last opened, where
+the player stopped in each item, and any later field. Moving, merging, renaming and forgetting take
+the whole record. Every field but the time opened and the positions keeps a gone Work as an
+Orphaned Mark (`src-tauri/src/marks.rs`).
 _Avoid_: entry, mark record
 
 **Work progress**:
-What a Work's Ticks and Mark add up to: its items done of how many, the next item with no Tick,
-the time of its latest Tick. The cards, the Work's dialog and the In progress list read it from one
-place (`src/lib/progress.ts`). Never stored.
+What a Work's Ticks, positions and Mark add up to: items done of how many, the next item, where
+it resumes, the time left, when it was last ticked or stopped. Every screen reads it from
+`src/lib/progress.ts`. Never stored.
 _Avoid_: status, completion
 
 **Orphaned Mark**:

@@ -87,12 +87,12 @@ test('In progress: some items ticked and no Done mark, the latest Tick first', (
     [`${D}/Atlas`]: { x: 9 },
   })
   assert.deepEqual(titles(c.homeList(all, m, 'progress', none)), ['Clocks', 'Songs'])
-  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Clocks'), m), 6)
+  assert.equal(p.inProgressAt(kids.works.find(w => w.title === 'Clocks'), m), 6)
   // Every item ticked (Clocks) stays until it is marked Done; then it leaves.
   const doneToo = marks({ [`${D}/Clocks/`]: { m: 'done', at: 7 } }, m.ticks)
-  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Clocks'), doneToo), -1)
-  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Shapes'), m), -1)
-  assert.equal(p.lastTick(kids.works.find(w => w.title === 'Shapes'), m, false), 9)
+  assert.equal(p.inProgressAt(kids.works.find(w => w.title === 'Clocks'), doneToo), -1)
+  assert.equal(p.inProgressAt(kids.works.find(w => w.title === 'Shapes'), m), -1)
+  assert.equal(p.inProgressAt(kids.works.find(w => w.title === 'Shapes'), m, false), 9)
   assert.deepEqual(c.homeCounts(all, m), { next: 0, done: 1, progress: 2 })
 })
 

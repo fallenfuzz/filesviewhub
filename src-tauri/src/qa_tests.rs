@@ -846,7 +846,7 @@ mod backup_qa {
         assert_eq!(count_v_keys(&text), 1, "exactly one top-level v: {text}");
         let top: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(top["kind"], "filesviewhub-marks");
-        assert_eq!(top["v"], 3, "the Marks' own version");
+        assert_eq!(top["v"], crate::marks::VERSION, "the Marks' own version");
     }
 
     #[test]
@@ -1028,7 +1028,7 @@ mod backup_qa {
     fn a_storeddata_marks_file_reads_as_a_backup() {
         let b = read_backup(r#"{"v":2,"marks":{"a":{"m":"next","at":1}},"ticks":{},"review":{}}"#).unwrap();
         assert_eq!(b.marks.mark_count(), 1);
-        assert!(read_backup(r#"{"v":4,"works":{}}"#).err().unwrap().contains("newer"));
+        assert!(read_backup(r#"{"v":5,"works":{}}"#).err().unwrap().contains("newer"));
         refused(r#"{"v":2,"marks":[]}"#);
     }
 
@@ -1061,11 +1061,11 @@ mod backup_qa {
     fn qa_newer_version_is_refused_and_older_reads() {
         // e9b055a: a backup from a newer app is refused with its own message, never read in part.
         let newer = "This backup was saved by a newer FilesViewHub. Use that version to add it.";
-        for v in [4u64, 5, 4_294_967_295] {
+        for v in [5u64, 6, 4_294_967_295] {
             let t = format!(r#"{{"kind":"filesviewhub-marks","v":{v},"marks":{{"a":{{"m":"done","at":1}}}}}}"#);
             assert_eq!(read_backup(&t).err().as_deref(), Some(newer), "v {v}");
         }
-        for v in [1, 2, 3] {
+        for v in [1, 2, 3, 4] {
             let t = format!(r#"{{"kind":"filesviewhub-marks","v":{v},"{}":{{}}}}"#, if v < 3 { "marks" } else { "works" });
             assert!(read_backup(&t).is_ok(), "v {v} reads");
         }

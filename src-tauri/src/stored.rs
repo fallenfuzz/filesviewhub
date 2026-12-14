@@ -19,8 +19,9 @@ type Step = fn(&mut Value);
 /// to it: `steps[0]` takes version 1 to 2, and so on.
 const KEPT: [(&str, u32, &[Step]); 4] = [
     ("settings.json", 1, &[]),
-    // Version 1 had no Ticks; version 2 reads it with none. Version 3 keeps one record per Work.
-    ("marks.json", marks::VERSION, &[|_| {}, marks::v2_to_v3]),
+    // Version 1 had no Ticks; version 2 reads it with none. Version 3 keeps one record per Work;
+    // version 4 reads it with no positions.
+    ("marks.json", marks::VERSION, &[|_| {}, marks::v2_to_v3, |_| {}]),
     ("covers.json", 1, &[]),
     ("moves.json", 1, &[]),
 ];
@@ -632,13 +633,13 @@ mod tests {
     #[test]
     fn every_current_file_opens_as_it_is() {
         let d = temp("current");
-        for (name, f) in [("settings.json", "settings-v1.json"), ("marks.json", "marks-v3.json"), ("covers.json", "covers-v1.json"), ("moves.json", "moves-v1.json"), ("catalog.json", "catalog-v3.json")] {
+        for (name, f) in [("settings.json", "settings-v1.json"), ("marks.json", "marks-v4.json"), ("covers.json", "covers-v1.json"), ("moves.json", "moves-v1.json"), ("catalog.json", "catalog-v3.json")] {
             put(&d, name, f);
         }
         let before: Vec<_> = KEPT.iter().map(|(n, ..)| std::fs::read(d.join(n)).unwrap()).collect();
         let o = open(&d).unwrap();
         assert!(!o.settings.folders.is_empty());
-        assert!(o.marks.mark_count() > 0 && o.marks.tick_count() > 0 && !o.marks.review.is_empty() && !o.marks.works.values().all(|r| r.opened.is_none()));
+        assert!(o.marks.mark_count() > 0 && o.marks.tick_count() > 0 && !o.marks.review.is_empty() && !o.marks.works.values().all(|r| r.opened.is_none()) && o.marks.works.values().any(|r| !r.positions.is_empty()));
         assert!(!o.catalog.sections.is_empty() && o.catalog.v == crate::packed::VERSION);
         let after: Vec<_> = KEPT.iter().map(|(n, ..)| std::fs::read(d.join(n)).unwrap()).collect();
         assert_eq!(before, after, "a file of the current version was written again");
@@ -651,7 +652,7 @@ mod tests {
         put(&d, "marks.json", "marks-v1.json");
         let o = open(&d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("marks.v1.json")).unwrap(), fixture("marks-v1.json"));
-        assert_eq!(version(&d.join("marks.json")), Some(3));
+        assert_eq!(version(&d.join("marks.json")), Some(marks::VERSION));
         let was: Value = serde_json::from_str(&fixture("marks-v1.json")).unwrap();
         let was = was["marks"].as_object().unwrap();
         assert_eq!(o.marks.mark_count(), was.len());
@@ -671,7 +672,9 @@ mod tests {
         let o = open(&d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("marks.v2.json")).unwrap(), fixture("marks-v2.json"));
         let now: Value = serde_json::from_str(&std::fs::read_to_string(d.join("marks.json")).unwrap()).unwrap();
-        assert_eq!(now, serde_json::from_str::<Value>(&fixture("marks-v3.json")).unwrap());
+        let mut want: Value = serde_json::from_str(&fixture("marks-v3.json")).unwrap();
+        want["v"] = marks::VERSION.into();
+        assert_eq!(now, want);
         assert_eq!((o.marks.mark_count(), o.marks.tick_count(), o.marks.review.len()), (2, 1, 1));
     }
 
@@ -699,7 +702,7 @@ mod tests {
     /// A newer file that cannot be made again stops the app, and nothing in StoredData changes.
     #[test]
     fn a_newer_kept_file_refuses_and_changes_nothing() {
-        for (name, f, v) in [("settings.json", "settings-v2.json", 2), ("marks.json", "marks-v4.json", 4), ("covers.json", "covers-v2.json", 2), ("moves.json", "moves-v2.json", 2)] {
+        for (name, f, v) in [("settings.json", "settings-v2.json", 2), ("marks.json", "marks-v5.json", 5), ("covers.json", "covers-v2.json", 2), ("moves.json", "moves-v2.json", 2)] {
             let d = temp(&format!("newer-{name}"));
             put(&d, name, f);
             put(&d, "catalog.json", "catalog-v1.json");
@@ -756,7 +759,7 @@ mod tests {
         assert!(source(&own, &own).is_err(), "an empty folder was taken");
         put(&own, "settings.json", "settings-v1.json");
         assert!(source(&own, &own).unwrap_err().contains("own"));
-        put(&old.join("StoredData"), "marks.json", "marks-v4.json");
+        put(&old.join("StoredData"), "marks.json", "marks-v5.json");
         assert!(source(&old, &own).unwrap_err().contains("newer"));
     }
 
@@ -813,10 +816,10 @@ mod tests {
         let own = temp("leftover");
         let src = older_copy("leftover-src").join("StoredData");
         bring(&src, &own).unwrap();
-        put(&own, "marks.json", "marks-v3.json");
+        put(&own, "marks.json", "marks-v4.json");
         let o = open(&own).unwrap();
         assert!(o.brought.as_ref().is_some_and(|b| b.unused.as_deref().is_some_and(|u| u.contains("Brought-not-used-"))));
-        assert_eq!(std::fs::read_to_string(own.join("marks.json")).unwrap(), fixture("marks-v3.json"));
+        assert_eq!(std::fs::read_to_string(own.join("marks.json")).unwrap(), fixture("marks-v4.json"));
         let unused: Vec<_> = std::fs::read_dir(&own).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Brought-not-used-")).collect();
         assert_eq!(unused.len(), 1);
         assert_eq!(std::fs::read_to_string(own.join(&unused[0]).join("marks.json")).unwrap(), fixture("marks-v1.json"));

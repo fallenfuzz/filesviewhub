@@ -72,6 +72,7 @@ export const S = {
   search: 'Search',
   nextUp: 'Next up',
   inProgress: 'In progress',
+  removeFromProgress: 'Remove from In progress',
   done: 'Done',
   notConnected: 'not connected',
   refresh: 'Read folders again',
@@ -535,6 +536,8 @@ export const S = {
     return m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`
   },
   partOf: (n: number, of: number) => `${n} of ${of}`,
+  // The time left in a course or an album: "2 h 10 min left".
+  timeLeft: (span: string) => `${span} left`,
   opensWith: 'Video and audio play here; other files open in the program your system uses for each type, or the one picked in Settings, Programs.',
   // The player (`Player.svelte`)
   player: 'Player',
@@ -626,7 +629,7 @@ export const S = {
   importMarks: 'Add from a backup…',
   clearMarks: 'Clear all marks',
   clearMarksSure: 'Clear every mark, tick, Review choice and the Recently opened list? Save a backup first if you may want them back.',
-  backupWhat: 'A backup holds your marks, ticks, Review choices, when you last opened each card and these settings. Adding from a backup keeps the marks you have; where both have one, the later mark stays.',
+  backupWhat: 'A backup holds your marks, ticks, Review choices, when you last opened each card, where you stopped in what you played and these settings. Adding from a backup keeps the marks you have; where both have one, the later mark stays.',
   savedTo: (p: string) => `Saved the move script to ${p}.`,
   imported: (n: number, t: number, ui: boolean, file: string) =>
     `Added ${n === 1 ? '1 mark' : `${n} marks`} and ${t === 1 ? '1 ticked item' : `${t} ticked items`} from "${file}"${ui ? ', and its settings' : ''}.`,

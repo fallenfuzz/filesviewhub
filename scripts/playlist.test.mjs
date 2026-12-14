@@ -53,3 +53,16 @@ test('a file gives up on an error, or a video with no picture', () => {
   assert.equal(p.failure({ ...ok, picture: false, width: 0, frames: 0 }), null)
   assert.match(p.failure({ ...ok, picture: false, error: 4 }), /error 4/)
 })
+
+test('a stop is the end: ended, or in the last 10 s of an item over a minute', () => {
+  assert.ok(p.atEnd({ at: 12, length: 12, ended: true }))
+  assert.ok(p.atEnd({ at: 591, length: 600, ended: false }))
+  assert.ok(!p.atEnd({ at: 589, length: 600, ended: false }))
+  assert.ok(!p.atEnd({ at: 55, length: 60, ended: false }), 'a minute or less ends only by playing to its end')
+  assert.ok(!p.atEnd({ at: 0, length: NaN, ended: false }))
+})
+
+test('a save while it plays is never the end', () => {
+  assert.ok(!p.atEnd({ at: 595, length: 600, ended: false, playing: true }))
+  assert.ok(p.atEnd({ at: 595, length: 600, ended: false, playing: false }))
+})

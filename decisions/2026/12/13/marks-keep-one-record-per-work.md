@@ -1,5 +1,9 @@
 # Marks keep one record per Work
 
+Superseded in part on 2026-12-14 by `decisions/2026/12/14/the-player-keeps-where-the-person-stopped.md`:
+the Work record has a fourth field, the positions, and `marks.json` is version 4; merge and carry
+drop a position a Tick on either side ends before the Tick dates join.
+
 ## Context
 
 `marks.json` version 2 kept a Work's Mark, Ticks and time opened in three maps keyed by Work id.

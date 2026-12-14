@@ -2,7 +2,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import type { Away, CUnlisted, CWork, Heads } from './packed'
-import type { BackupFile, Choice, Chosen, CoverResults, Detail, Drive, Folder, Imported, Info, Kind, KindPreview, LastMove, LogEntry, Mark, Marks, MovePlan, Moved, Picked, ProgramList, ReviewNews, ReviewRequest, Section, Settings, Sorting, Suggestion, Thumbs, Ui } from './model'
+import type { BackupFile, Choice, Chosen, CoverResults, Detail, Drive, Folder, Imported, Info, Kind, KindPreview, LastMove, LogEntry, Mark, Marks, MovePlan, Moved, Picked, ProgramList, ReviewNews, ReviewRequest, Section, Settings, Sorting, Suggestion, Thumbs, Ui, WorkMarks } from './model'
 export const api = {
   drives: () => invoke<Drive[]>('drives'),
   /** The app's own licence, and notices.json as text when it is there. */
@@ -46,6 +46,12 @@ export const api = {
   /** Many Marks at once, each as given or none. */
   putMarks: (marks: Record<string, Mark | null>) => invoke<Marks>('put_marks', { marks }),
   setTicks: (id: string, keys: string[], on: boolean) => invoke<Marks>('set_ticks', { id, keys, on }),
+  /** Where the player stopped in item `key` of Work `id`: `file` (its path from the Work's folder) of `size` bytes, at `at` s. The Work's record back. */
+  setPosition: (id: string, key: string, file: string, at: number, size: number) => invoke<WorkMarks | null>('set_position', { id, key, file, at, size }),
+  /** The player reached the end of item `key`: ticked when `tick`, its position dropped. The Work's record back. */
+  endItem: (id: string, key: string, tick: boolean) => invoke<WorkMarks | null>('end_item', { id, key, tick }),
+  /** Remove from In progress: drops these Works' positions. */
+  forgetPositions: (ids: string[]) => invoke<Marks>('forget_positions', { ids }),
   moveMark: (from: string, to: string) => invoke<Marks>('move_mark', { from, to }),
   forgetMarks: (ids: string[], items: [string, string][]) => invoke<Marks>('forget_marks', { ids, items }),
   /** Opens a file; a file only in the cloud opens only with `download`, else its size comes back. */

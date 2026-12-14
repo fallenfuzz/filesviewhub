@@ -28,7 +28,7 @@
   import { hideError, showError, showToast } from './toast.svelte'
   import { api } from './api'
   import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size } from './model'
-  import { anyOpened, lastTick as lastTickOf, markOf, openedAt as openedAtOf, ticksOf } from './progress'
+  import { anyOpened, inProgressAt, markOf, openedAt as openedAtOf, positionsOf, ticksOf } from './progress'
   import { KINDS, S } from './strings'
   import { saveUi, setViews, ui } from './ui.svelte'
   import { LEVELS, picksFor, viewOf } from './views'
@@ -49,7 +49,7 @@
   import { cardsIn, homeCounts, homeList, newestOf, passes as passesOf, shownCards, shownSections, type Card as Shown, type Filters } from './cards'
   import { Tree, type Sub } from './tree'
 
-  let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, changes, onagain }: {
+  let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, changes, onagain, onunplace }: {
     catalog: Catalog; marks: Marks; thumbs: Record<string, Thumb>; details: Record<string, Detail>; query: string; reading: boolean
     onopen: (w: Work, s: Section) => void; onmark: (w: Work, m: 'next' | 'done' | null) => void
     /** One Mark on several cards, with one Undo. */
@@ -64,6 +64,8 @@
     /** Reads a Section again, or a folder in it; null reads every checked folder. */
     onreread: (s: Section | null, under: string[]) => void
     onrethumb: (ids: string[]) => void; onchoosecover: (t: CoverTarget) => void; onremovecover: (ids: string[]) => Promise<void>; onsettings: (tab: Tab) => void; onforget: (s: Section) => void
+    /** Remove from In progress: forgets where the person stopped in Work `w`. */
+    onunplace: (w: Work) => void
     /** Opens the dialog of the Work with this id. */
     onwork: (id: string) => void
     /** Review in Photos (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`): its notes, pictures still to read, and Review of some events. */
@@ -230,7 +232,7 @@
   const under = (w: Work, f: string[]) => f.every((x, i) => w.folder[i] === x)
   const filters = $derived<Filters>({ medium, mark: markF, query: q, sticky, pinned })
   const passes = (w: Work) => passesOf(w, marks, filters)
-  const lastTick = (w: Work, done = true) => lastTickOf(w, marks, done)
+  const lastTick = (w: Work, done = true) => inProgressAt(w, marks, done)
   /** A Photos Section's Folders with other things (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
   const others = $derived(section ? othersOf(section) : new Set<string>())
   /** In a Photos Section, a folder with another kind or split out as a Section is open, or one
@@ -1031,7 +1033,8 @@
       // Events in Photos take no Mark (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`); they offer Review instead.
       ...(w.event ? reviewItems([w], w.title) : [{ sep: true }, { label: S.next, icon: 'star', checked: m === 'next', run: () => mark(w, m === 'next' ? null : 'next') },
         { label: doneWord(w), icon: 'done', checked: m === 'done', run: () => mark(w, m === 'done' ? null : 'done') },
-        ...(m ? [{ label: S.clearMark, icon: 'clear', run: () => mark(w, null) }] : [])] as MenuItem[]),
+        ...(m ? [{ label: S.clearMark, icon: 'clear', run: () => mark(w, null) }] : []),
+        ...(Object.keys(positionsOf(w, marks)).length ? [{ label: S.removeFromProgress, icon: 'clear', run: () => onunplace(w) }] : [])] as MenuItem[]),
       { sep: true },
       { label: S.showInExplorer, icon: 'open', disabled: !s.online, run: () => onreveal(shownOf(w)) },
       ...(shownHere ? [] : [{ label: S.goToFolder, icon: 'folder', run: () => openFolder(s, w.folder) } as MenuItem]),

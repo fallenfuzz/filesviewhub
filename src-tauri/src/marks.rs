@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// The version of `marks.json` this app writes; `stored.rs` upgrades older ones.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// A Mark: Next or Done, set by hand, with when it was set (seconds since 1970).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -26,6 +26,34 @@ pub struct Opened(pub u64);
 
 /// Each ticked item's Tick key with when it was ticked (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`).
 pub type Ticks = HashMap<String, u64>;
+
+/// Where the person stopped in one item of a Work, from the player
+/// (`decisions/2026/12/14/the-player-keeps-where-the-person-stopped.md`): the file (its path from the
+/// Work's folder), the position in seconds, the file's size and when it was set (seconds since
+/// 1970). It holds only while that file is in the Work with that size, and set after the item's Tick.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Position {
+    pub file: String,
+    pub at: f64,
+    pub size: u64,
+    pub set: u64,
+}
+
+/// Positions by Tick key. A single-file Work's is under `*` (`progress.ts` `ONE_FILE`), the same
+/// whatever its file is named, so a carry onto the renamed Work keeps it.
+pub type Positions = HashMap<String, Position>;
+
+/// A position in the first seconds is not kept: the item starts again from its beginning. One at
+/// 0 s is a dated finish or removal: it holds nothing to resume, and wins over an older position
+/// from a backup.
+pub const KEPT_AFTER: f64 = 30.0;
+
+impl Position {
+    /// Item `key` starts from its beginning again, from now on.
+    fn ended(file: &str, size: u64) -> Self {
+        Position { file: file.into(), at: 0.0, size, set: store::now() }
+    }
+}
 
 /// A Review choice on one Photo (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`): kept, or set aside for the move script. It holds for
 /// the file of that size only, so a new photo at an old path waits for Review.
@@ -48,6 +76,11 @@ pub trait Field: Default {
         }
     }
     fn is_empty(&self) -> bool;
+    /// Drops what these Ticks end: anything set at or before the Tick of its item. Merge and carry
+    /// call it on both sides, with the later of both sides' Tick dates, before the Ticks join.
+    fn settle(&mut self, _ticks: &Ticks) {}
+    /// Sets what it holds for these items to where they start again, dated now (a Tick set).
+    fn end_items(&mut self, _keys: &[String]) {}
     /// Holding this keeps a Work gone from the catalog as an Orphaned Mark.
     const ORPHAN: bool = true;
 }
@@ -101,6 +134,45 @@ impl Field for Option<Opened> {
     const ORPHAN: bool = false;
 }
 
+/// The later-set position of each item stays, either way; `settle` drops one a Tick ends. A
+/// position alone makes no Orphaned Mark.
+impl Field for Positions {
+    fn merge(&mut self, other: Self) {
+        for (k, p) in other {
+            if self.get(&k).is_none_or(|mine| mine.set < p.set) {
+                self.insert(k, p);
+            }
+        }
+    }
+    fn carry(&mut self, other: Self) {
+        self.merge(other);
+    }
+    fn is_empty(&self) -> bool {
+        HashMap::is_empty(self)
+    }
+    fn settle(&mut self, ticks: &Ticks) {
+        self.retain(|k, p| ticks.get(k).is_none_or(|t| p.set > *t));
+    }
+    fn end_items(&mut self, keys: &[String]) {
+        for k in keys {
+            if let Some(p) = self.get_mut(k) {
+                *p = Position::ended(&p.file, p.size);
+            }
+        }
+    }
+    const ORPHAN: bool = false;
+}
+
+/// Each item's later Tick date of the two: what a Tick ends is judged by it, before the dates join.
+pub fn later_ticks(a: &Ticks, b: &Ticks) -> Ticks {
+    let mut out = a.clone();
+    for (k, at) in b {
+        let e = out.entry(k.clone()).or_insert(*at);
+        *e = (*e).max(*at);
+    }
+    out
+}
+
 /// A Work record as a whole: each of its fields joined by that field's own rules.
 pub trait Record: Field + Clone + Serialize + DeserializeOwned {
     /// Holds a field that keeps it as an Orphaned Mark once its Work is gone.
@@ -119,14 +191,26 @@ macro_rules! work_record {
             $($(#[$fm])* #[serde(default, skip_serializing_if = "crate::marks::empty")] pub $f: $t,)*
         }
         impl crate::marks::Field for $name {
-            fn merge(&mut self, other: Self) {
+            fn merge(&mut self, mut other: Self) {
+                let ends = crate::marks::later_ticks(&self.ticks, &other.ticks);
+                crate::marks::Field::settle(self, &ends);
+                crate::marks::Field::settle(&mut other, &ends);
                 $(crate::marks::Field::merge(&mut self.$f, other.$f);)*
             }
-            fn carry(&mut self, other: Self) {
+            fn carry(&mut self, mut other: Self) {
+                let ends = crate::marks::later_ticks(&self.ticks, &other.ticks);
+                crate::marks::Field::settle(self, &ends);
+                crate::marks::Field::settle(&mut other, &ends);
                 $(crate::marks::Field::carry(&mut self.$f, other.$f);)*
             }
             fn is_empty(&self) -> bool {
                 true $(&& crate::marks::Field::is_empty(&self.$f))*
+            }
+            fn settle(&mut self, ticks: &crate::marks::Ticks) {
+                $(crate::marks::Field::settle(&mut self.$f, ticks);)*
+            }
+            fn end_items(&mut self, keys: &[String]) {
+                $(crate::marks::Field::end_items(&mut self.$f, keys);)*
             }
         }
         impl crate::marks::Record for $name {
@@ -141,14 +225,15 @@ macro_rules! work_record {
 }
 
 work_record! {
-    /// What the person keeps on one Work (Work record): its Mark, its Ticks and when it was last
-    /// opened from the app. A new field is one line here, and it raises `VERSION` with an upgrade
+    /// What the person keeps on one Work (Work record): its Mark, its Ticks, when it was last
+    /// opened from the app and where the person stopped in its items. A new field is one line here, and it raises `VERSION` with an upgrade
     /// step in `stored.rs`: an app of the same version would drop a field it does not know at its
     /// next save (`the_record_fields_go_with_the_version`).
     pub struct WorkMarks {
         pub mark: Option<Mark>,
         pub ticks: Ticks,
         pub opened: Option<Opened>,
+        pub positions: Positions,
     }
 }
 
@@ -192,9 +277,14 @@ impl<R: Record> MarksOf<R> {
         self.works.retain(|_, r| !r.is_empty());
     }
 
-    /// Ticks or unticks items of a Work. Ticking an item already ticked keeps its date.
+    /// Ticks or unticks items of a Work. Ticking an item already ticked keeps its date, and sets
+    /// the item's position, whenever it was set, to 0 s dated now, so no older one comes back even
+    /// once the Tick is taken off.
     pub fn tick(&mut self, id: &str, keys: &[String], on: bool) {
         self.edit(id, |r| {
+            if on {
+                Field::end_items(r, keys);
+            }
             let t = r.ticks_mut();
             for k in keys {
                 if on {
@@ -292,6 +382,39 @@ impl Marks {
         self.edit_all(|r| r.opened = None);
     }
 
+    /// Sets where the person stopped in item `key` of Work `id`, in `file` of `size` bytes, at `at`
+    /// seconds; in the first `KEPT_AFTER` seconds the item starts again (a position it had is set to 0 s).
+    pub fn place(&mut self, id: &str, key: &str, file: &str, at: f64, size: u64) {
+        self.edit(id, |r| {
+            if at >= KEPT_AFTER && at.is_finite() {
+                r.positions.insert(key.into(), Position { file: file.into(), at, size, set: store::now() });
+            } else if r.positions.contains_key(key) {
+                r.positions.insert(key.into(), Position::ended(file, size));
+            }
+        });
+    }
+
+    /// Item `key` of Work `id` was played to its end: ticked when `tick`, and set to 0 s with
+    /// today's date, so no older position comes back, even for an item ticked before.
+    pub fn finish(&mut self, id: &str, key: &str, tick: bool) {
+        if tick {
+            self.tick(id, &[key.to_string()], true);
+        }
+        self.edit(id, |r| {
+            let (file, size) = r.positions.get(key).map_or((String::new(), 0), |p| (p.file.clone(), p.size));
+            r.positions.insert(key.into(), Position::ended(&file, size));
+        });
+    }
+
+    /// Remove from In progress: sets these Works' positions to 0 s, dated now; their Marks and Ticks stay.
+    pub fn forget_positions(&mut self, ids: &[String]) {
+        for id in ids {
+            if let Some(r) = self.works.get_mut(id) {
+                r.positions.values_mut().for_each(|p| *p = Position::ended(&p.file, p.size));
+            }
+        }
+    }
+
     /// Adds a backup's Marks, as `MarksOf::merge`. Returns how many Marks it added or changed.
     pub fn add_backup(&mut self, other: Marks) -> usize {
         let added = other.works.iter().filter(|(id, r)| r.mark.as_ref().is_some_and(|m| self.mark(id).is_none_or(|mine| mine.at < m.at))).count();
@@ -328,6 +451,15 @@ impl MarksStore {
         let out = f(&mut m);
         store::save(&self.path, &*m)?;
         Ok((out, m.clone()))
+    }
+
+    /// Changes the Marks and saves them; returns only Work `id`'s record, so a change the player
+    /// makes every 30 s sends no whole Marks to the page. A failed save is logged; the page tries again.
+    pub fn change_work(&self, id: &str, f: impl FnOnce(&mut Marks)) -> Result<Option<WorkMarks>, String> {
+        let mut m = self.marks.lock().unwrap();
+        f(&mut m);
+        store::save(&self.path, &*m).inspect_err(|e| log::warn!("could not save where the player stopped: {e}"))?;
+        Ok(m.works.get(id).cloned())
     }
 
     /// Changes the Marks and saves them; returns a copy of them.
@@ -436,10 +568,10 @@ mod tests {
     #[test]
     fn carrying_keeps_what_the_other_work_has() {
         let mut m = Marks::default();
-        m.works.insert("old".into(), WorkMarks { mark: mark("done", 1), ticks: Ticks::from([("a".into(), 1), ("b".into(), 1)]), opened: Some(Opened(4)) });
+        m.works.insert("old".into(), WorkMarks { mark: mark("done", 1), ticks: Ticks::from([("a".into(), 1), ("b".into(), 1)]), opened: Some(Opened(4)), ..Default::default() });
         m.works.insert("new".into(), WorkMarks { ticks: Ticks::from([("a".into(), 9)]), opened: Some(Opened(2)), ..Default::default() });
         m.carry("old", "new");
-        assert_eq!(m.works["new"], WorkMarks { mark: mark("done", 1), ticks: Ticks::from([("a".into(), 9), ("b".into(), 1)]), opened: Some(Opened(4)) });
+        assert_eq!(m.works["new"], WorkMarks { mark: mark("done", 1), ticks: Ticks::from([("a".into(), 9), ("b".into(), 1)]), opened: Some(Opened(4)), ..Default::default() });
         assert!(!m.works.contains_key("old"));
         // A Mark the other Work has stays.
         m.put_mark("old", mark("next", 9));
@@ -470,7 +602,7 @@ mod tests {
         let mut m = Marks::default();
         m.put_mark("a", mark("next", 5));
         m.open("b", 7);
-        assert_eq!(serde_json::to_value(&m).unwrap(), serde_json::json!({"v":3,"works":{"a":{"mark":{"m":"next","at":5}},"b":{"opened":7}},"review":{}}));
+        assert_eq!(serde_json::to_value(&m).unwrap(), serde_json::json!({"v":4,"works":{"a":{"mark":{"m":"next","at":5}},"b":{"opened":7}},"review":{}}));
     }
 
     /// A field added to the Work record raises the file's version, with its upgrade step: an app
@@ -478,11 +610,11 @@ mod tests {
     /// pair here only together.
     #[test]
     fn the_record_fields_go_with_the_version() {
-        let full = WorkMarks { mark: mark("next", 1), ticks: Ticks::from([("a".into(), 1)]), opened: Some(Opened(1)) };
+        let full = WorkMarks { mark: mark("next", 1), ticks: Ticks::from([("a".into(), 1)]), opened: Some(Opened(1)), positions: Positions::from([("a".into(), Position { file: "a".into(), at: 40.0, size: 1, set: 2 })]) };
         let v = serde_json::to_value(full).unwrap();
         let mut fields: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         fields.sort();
-        assert_eq!((VERSION, fields), (3, vec!["mark", "opened", "ticks"]));
+        assert_eq!((VERSION, fields), (4, vec!["mark", "opened", "positions", "ticks"]));
     }
 
     #[test]
@@ -493,7 +625,7 @@ mod tests {
             "review":{"S/p.jpg":{"keep":false,"at":9,"size":3}},
             "opened":{"b":10,"d":11}});
         crate::stored::upgrade_marks(&mut v);
-        assert_eq!(v, serde_json::json!({"v":3,"kind":"filesviewhub-marks","ui":{"size":"compact"},
+        assert_eq!(v, serde_json::json!({"v":4,"kind":"filesviewhub-marks","ui":{"size":"compact"},
             "works":{"a":{"mark":{"m":"next","at":5},"ticks":{"x":7}},"b":{"mark":{"m":"done","at":6},"opened":10},"c":{"ticks":{"y":8}},"d":{"opened":11}},
             "review":{"S/p.jpg":{"keep":false,"at":9,"size":3}}}));
         let m: Marks = serde_json::from_value(v).unwrap();
@@ -566,5 +698,144 @@ mod tests {
         assert!(before.works.is_empty());
         m.forget(&["000000AB:Books/a2".into()], &[]);
         assert!(!m.works.contains_key("000000AB:Books/a2"), "forgetting the Work forgets its note");
+    }
+
+    /// A single-file Work's position key (`progress.ts` `ONE_FILE`).
+    const ONE_FILE: &str = "*";
+    fn pos(at: f64, set: u64) -> Position {
+        Position { file: "01.mp4".into(), at, size: 100, set }
+    }
+    fn positions(m: &Marks, id: &str) -> HashMap<String, (f64, u64)> {
+        m.works.get(id).map(|r| r.positions.iter().map(|(k, p)| (k.clone(), (p.at, p.set))).collect()).unwrap_or_default()
+    }
+
+    /// Where the person stopped is kept only past the first 30 s; one set again under it is dropped.
+    #[test]
+    fn a_position_is_kept_only_past_the_first_30_s() {
+        let mut m = Marks::default();
+        m.place("w", "01", "01.mp4", 29.5, 100);
+        assert!(m.works.is_empty());
+        m.place("w", "01", "01.mp4", 760.0, 100);
+        assert_eq!(m.works["w"].positions["01"].at, 760.0);
+        assert!(m.works["w"].positions["01"].set > 0);
+        m.place("w", "01", "01.mp4", 10.0, 100);
+        assert_eq!(m.works["w"].positions["01"].at, 0.0, "back under 30 s, the item starts again, and an older one stays gone");
+    }
+
+    /// A finish, or Remove from In progress, leaves the item at 0 s with its date: a backup older
+    /// than it brings no old position back, in a Work that takes no Ticks too.
+    #[test]
+    fn a_finish_or_a_removal_outlives_an_older_backup() {
+        let backup = |id: &str, key: &str| {
+            let mut b = Marks::default();
+            b.works.insert(id.into(), WorkMarks { positions: Positions::from([(key.into(), pos(2400.0, 5))]), ..Default::default() });
+            b
+        };
+        let mut m = Marks::default();
+        m.place("film", ONE_FILE, "f.mkv", 2400.0, 100);
+        m.finish("film", ONE_FILE, false);
+        m.merge(backup("film", ONE_FILE));
+        assert_eq!(m.works["film"].positions[ONE_FILE].at, 0.0, "a film played to its end");
+        // A lesson watched again after its Tick, to its end: its Tick keeps the first date.
+        m.works.insert("w".into(), WorkMarks { ticks: Ticks::from([("01".into(), 1)]), ..Default::default() });
+        m.place("w", "01", "01.mp4", 500.0, 100);
+        m.finish("w", "01", true);
+        assert_eq!(m.works["w"].ticks["01"], 1);
+        m.merge(backup("w", "01"));
+        assert_eq!(m.works["w"].positions["01"].at, 0.0, "a lesson watched again");
+        m.place("a", "01", "01.mp4", 500.0, 100);
+        m.forget_positions(&["a".into()]);
+        m.merge(backup("a", "01"));
+        assert_eq!(m.works["a"].positions["01"].at, 0.0, "Remove from In progress");
+        // Played to the end with no position before: still at 0 s, dated.
+        m.finish("new", "01", true);
+        assert!(m.works["new"].ticks.contains_key("01") && m.works["new"].positions["01"].at == 0.0);
+    }
+
+    #[test]
+    fn a_position_alone_makes_no_orphaned_mark() {
+        assert!(!WorkMarks { positions: Positions::from([("01".into(), pos(40.0, 1))]), ..Default::default() }.orphan());
+    }
+
+    /// Merge keeps the later-set position, and drops one set at or before the later of both sides'
+    /// Tick dates, read before the Tick dates join: a backup older than a finish brings no old position.
+    #[test]
+    fn a_backup_keeps_the_later_position_and_no_position_older_than_a_finish() {
+        let mut m = Marks::default();
+        m.works.insert("w".into(), WorkMarks {
+            ticks: Ticks::from([("01".into(), 50)]),
+            positions: Positions::from([("02".into(), pos(40.0, 10)), ("03".into(), pos(40.0, 60))]),
+            ..Default::default()
+        });
+        let mut b = Marks::default();
+        b.works.insert("w".into(), WorkMarks {
+            // An earlier Tick on 01: the dates join to 30, but the finish at 50 still ends 40.
+            ticks: Ticks::from([("01".into(), 30)]),
+            positions: Positions::from([("01".into(), pos(90.0, 40)), ("02".into(), pos(90.0, 20)), ("03".into(), pos(90.0, 55))]),
+            ..Default::default()
+        });
+        m.merge(b);
+        assert_eq!(m.works["w"].ticks["01"], 30);
+        assert_eq!(positions(&m, "w"), HashMap::from([("02".into(), (90.0, 20)), ("03".into(), (40.0, 60))]));
+        // A position set after the Tick (watched again) stays.
+        let mut b = Marks::default();
+        b.works.insert("w".into(), WorkMarks { positions: Positions::from([("01".into(), pos(70.0, 51))]), ..Default::default() });
+        m.merge(b);
+        assert_eq!(positions(&m, "w")["01"], (70.0, 51));
+    }
+
+    /// Carry joins positions as merge does: the later-set one stays, not the other Work's.
+    #[test]
+    fn carrying_keeps_the_later_position_and_none_a_tick_ends() {
+        let mut m = Marks::default();
+        m.works.insert("old".into(), WorkMarks { positions: Positions::from([(ONE_FILE.into(), pos(300.0, 9)), ("x".into(), pos(40.0, 5))]), ..Default::default() });
+        m.works.insert("new".into(), WorkMarks { ticks: Ticks::from([("x".into(), 6)]), positions: Positions::from([(ONE_FILE.into(), pos(100.0, 3))]), ..Default::default() });
+        m.carry("old", "new");
+        assert_eq!(positions(&m, "new"), HashMap::from([(ONE_FILE.into(), (300.0, 9))]));
+        // A renamed drive or folder (rekey) takes the position with it.
+        m.works.insert("000000AB:/Films/f.mkv".into(), m.works["new"].clone());
+        m.rekey(&["000000AB:".into()]);
+        assert_eq!(positions(&m, "000000AB:Films/f.mkv")[ONE_FILE], (300.0, 9));
+    }
+
+    /// A Tick drops the item's position, even one set after an older Tick of it; an untick keeps it.
+    #[test]
+    fn a_tick_drops_the_items_position() {
+        let mut m = Marks::default();
+        m.works.insert("w".into(), WorkMarks {
+            ticks: Ticks::from([("01".into(), 5)]),
+            positions: Positions::from([("01".into(), pos(40.0, 9)), ("02".into(), pos(40.0, 9))]),
+            ..Default::default()
+        });
+        m.tick("w", &["01".into()], true);
+        m.tick("w", &["02".into()], false);
+        assert_eq!(positions(&m, "w")["02"], (40.0, 9));
+        assert_eq!(positions(&m, "w")["01"].0, 0.0, "at 0 s, dated");
+        // Unticked again, a backup older than the Tick still brings no position back.
+        m.forget(&[], &[("w".into(), "01".into())]);
+        let mut b = Marks::default();
+        b.works.insert("w".into(), WorkMarks { positions: Positions::from([("01".into(), pos(90.0, 20))]), ..Default::default() });
+        m.merge(b);
+        assert_eq!(positions(&m, "w")["01"].0, 0.0);
+    }
+
+    /// Remove from In progress: the Works' positions go, their Marks and Ticks stay.
+    #[test]
+    fn forgetting_positions_keeps_marks_and_ticks() {
+        let mut m = Marks::default();
+        m.works.insert("a".into(), WorkMarks { mark: mark("next", 1), positions: Positions::from([("01".into(), pos(40.0, 9))]), ..Default::default() });
+        m.works.insert("b".into(), WorkMarks { positions: Positions::from([(ONE_FILE.into(), pos(40.0, 9))]), ..Default::default() });
+        m.forget_positions(&["a".into(), "b".into()]);
+        assert!(m.works.values().all(|r| r.positions.values().all(|p| p.at == 0.0 && p.set > 9)));
+        assert!(m.mark("a").is_some());
+    }
+
+    #[test]
+    fn version_3_reads_with_no_positions() {
+        let mut v = serde_json::json!({"v":3,"works":{"a":{"ticks":{"x":7}}}});
+        crate::stored::upgrade_marks(&mut v);
+        assert_eq!(v["v"], 4);
+        let m: Marks = serde_json::from_value(v).unwrap();
+        assert!(m.works["a"].positions.is_empty());
     }
 }

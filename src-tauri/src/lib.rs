@@ -1001,6 +1001,26 @@ fn set_ticks(state: State<AppState>, id: String, keys: Vec<String>, on: bool) ->
     state.marks.change(|m| m.tick(&id, &keys, on))
 }
 
+/// Keeps where the player stopped in item `key` of Work `id` (`decisions/2026/12/14/the-player-keeps-where-the-person-stopped.md`):
+/// `file` (its path from the Work's folder) of `size` bytes, at `at` seconds. Returns the Work's record.
+#[tauri::command(async)]
+fn set_position(state: State<AppState>, id: String, key: String, file: String, at: f64, size: u64) -> Result<Option<marks::WorkMarks>, String> {
+    state.marks.change_work(&id, |m| m.place(&id, &key, &file, at, size))
+}
+
+/// The player reached the end of item `key` of Work `id`: it is ticked when `tick` (a Work that
+/// takes Ticks), and it starts from its beginning again. Never sets a Mark. Returns the Work's record.
+#[tauri::command(async)]
+fn end_item(state: State<AppState>, id: String, key: String, tick: bool) -> Result<Option<marks::WorkMarks>, String> {
+    state.marks.change_work(&id, |m| m.finish(&id, &key, tick))
+}
+
+/// Remove from In progress: drops these Works' positions; their Marks and Ticks stay.
+#[tauri::command]
+fn forget_positions(state: State<AppState>, ids: Vec<String>) -> Result<Marks, String> {
+    state.marks.change(|m| m.forget_positions(&ids))
+}
+
 /// Moves an Orphaned Mark and its Ticks to the Work the person picked (`decisions/2026/09/30/work-id-is-its-path.md`).
 #[tauri::command]
 fn move_mark(state: State<AppState>, from: String, to: String) -> Result<Marks, String> {
@@ -1613,7 +1633,7 @@ async fn info(app: AppHandle) -> Info {
     let mut places = vec![
         ("Checked folders and settings: each Section's name, kind, the view picked at each level and the order of its cards (and of Home's), each folder given a kind or views of its own or split out as a Section of its own, and the Sections whose offer of a kind per folder you answered or put away", store::settings_file()),
         ("The catalog: every Section and Work last read", store::catalog_file()),
-        ("Your Next and Done marks, ticked items, Review choices and when you last opened each card", store::marks_file()),
+        ("Your Next and Done marks, ticked items, Review choices, when you last opened each card and where you stopped in each video or track the player played", store::marks_file()),
         ("The covers you chose, from a picture of your own or the web, and which card or folder each is for", chosen::list_file(&store::data_dir())),
         ("Those covers' pictures", chosen::pictures_dir(&store::data_dir())),
         ("Thumbnails, file details and photo measures for Review (safe to delete)", state.thumbs.dir()),
@@ -2081,7 +2101,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            drives, folders, settings, picked, set_folders, catalog, catalog_part, catalog_unlisted, scan, drives_away, forget_folder, set_section, rename_section, preview_kind, preview_folder, set_folder, split_folder, put_back, suggest_kinds, set_offered, stop_preview, marks, set_mark, put_marks, set_ticks, move_mark, forget_marks, open, reveal, info,
+            drives, folders, settings, picked, set_folders, catalog, catalog_part, catalog_unlisted, scan, drives_away, forget_folder, set_section, rename_section, preview_kind, preview_folder, set_folder, split_folder, put_back, suggest_kinds, set_offered, stop_preview, marks, set_mark, put_marks, set_ticks, set_position, end_item, forget_positions, move_mark, forget_marks, open, reveal, info,
             pick_folder, set_cache_dir, set_aside, bring_pick, bring_data, brought_from, read_log, set_ui, thumbs, details, export_marks, import_marks, clear_marks, set_opened, clear_opened, set_open_with, pick_program, want_thumbs, rebuild_thumbs, cover_words, find_covers, cover_round, cover_preview, use_web_cover, pick_cover_file, read_cover, keep_cover, has_cover, remove_cover, restore_cover, read_network_log, log_entries, program_list,
             notices, open_web, photo_sort, set_review, forget_review, restore_review, save_move_script, set_photo_gap, move_plan, set_move_to, move_set_aside, undo_move, last_move, open_review, review_request, media::media_state, media::media_program, media::media_has_video, media::set_play_next
         ])
@@ -2262,7 +2282,7 @@ mod tests {
 
     #[test]
     fn a_backup_from_a_newer_app_is_refused() {
-        let err = read_backup(r#"{"kind":"filesviewhub-marks","v":4,"works":{"0A1B2C3D:Books/Dune":{"m":"done","at":5}}}"#).err();
+        let err = read_backup(r#"{"kind":"filesviewhub-marks","v":5,"works":{"0A1B2C3D:Books/Dune":{"m":"done","at":5}}}"#).err();
         assert_eq!(err.as_deref(), Some("This backup was saved by a newer FilesViewHub. Use that version to add it."));
         assert!(read_backup(r#"{"kind":"filesviewhub-marks","v":1,"marks":{}}"#).is_ok(), "an older backup still reads");
     }

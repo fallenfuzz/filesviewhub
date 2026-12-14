@@ -1,5 +1,9 @@
 # Ticks inside a Work offer its Mark but never set it
 
+Superseded in part on 2026-12-14 by `decisions/2026/12/14/the-player-keeps-where-the-person-stopped.md`:
+a Tick is also set by the player when an item is played to its end; the Mark is still never set by
+itself.
+
 A Work with lessons, tracks or titles inside (a course, an audiobook, a collection) has a Tick on
 each item and one Mark of its own. Ticking every item does not mark the Work Done: the dialog
 then offers "Mark ... Watched" as one click, and shows the Work's Mark next to the progress so

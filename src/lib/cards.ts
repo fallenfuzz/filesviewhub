@@ -4,7 +4,7 @@
 // in and draws what comes out.
 import type { Catalog, Marks, Section, Work } from './model'
 import { relIn } from './model'
-import { keptOf, lastTick, markOf, openedAt } from './progress'
+import { keptOf, inProgressAt, markOf, openedAt } from './progress'
 import { insideOf, partsOf, type Inside } from './inside'
 import { byPlace, score, words } from './search'
 
@@ -78,7 +78,7 @@ export function homeList(all: Card[], marks: Marks, t: HomeList, f: Pick<Filters
   if (t === 'next' || t === 'done')
     return newestFirst(all.filter(({ w }) => markOf(marks, w.id)?.m === t || f.sticky.has(w.id)).map(x => ({ x, t: f.pinned.get(x.w.id) ?? markOf(marks, x.w.id)?.at ?? 0 })))
   if (t === 'progress')
-    return newestFirst(all.map(x => ({ x, t: f.pinned.get(x.w.id) ?? lastTick(x.w, marks) })).filter(r => r.t >= 0 || f.sticky.has(r.x.w.id)))
+    return newestFirst(all.map(x => ({ x, t: f.pinned.get(x.w.id) ?? inProgressAt(x.w, marks) })).filter(r => r.t >= 0 || f.sticky.has(r.x.w.id)))
   if (t === 'added') return [...all].sort((a, b) => b.w.added - a.w.added).slice(0, RECENT)
   if (t === 'opened') return newestFirst(all.map(x => ({ x, t: openedAt(x.w, marks) })).filter(r => r.t > 0)).slice(0, RECENT)
   return []
@@ -111,7 +111,7 @@ export function homeCounts(all: Card[], marks: Marks) {
     const m = markOf(marks, w.id)?.m
     if (m === 'next') next++
     else if (m === 'done') done++
-    if (lastTick(w, marks) >= 0) progress++
+    if (inProgressAt(w, marks) >= 0) progress++
   }
   return { next, done, progress }
 }

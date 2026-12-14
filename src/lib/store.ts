@@ -4,8 +4,8 @@
 // asks again only for the Sections whose stamp it does not hold
 // (`decisions/2026/12/12/each-section-has-its-own-stamp.md`). Plain TypeScript, no runes: a
 // window mirrors it in `store.svelte.ts`.
-import type { Catalog, Marks, Section, Thumb, Thumbs, Unlisted, Work } from './model'
-import { noMarks } from './progress'
+import type { Catalog, Marks, Section, Thumb, Thumbs, Unlisted, Work, WorkMarks } from './model'
+import { noMarks, withRecord } from './progress'
 import { sectionOf, unpack, unpackUnlisted, type Away, type CUnlisted, type CWork, type Head, type Heads } from './packed'
 import { relsOf } from './rels'
 
@@ -166,6 +166,8 @@ export class CatalogStore {
     this.marks = m
     this.onchange({ what: 'marks' })
   }
+  /** Takes one Work's record a command gave back (none: it holds nothing now). */
+  setRecord(id: string, r: WorkMarks | null) { this.setMarks(withRecord(this.marks, id, r)) }
   async loadMarks() { this.setMarks(await this.api.marks()) }
 
   /** Takes every thumbnail made so far, in place of those held. */

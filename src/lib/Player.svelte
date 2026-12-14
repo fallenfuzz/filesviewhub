@@ -1,6 +1,10 @@
 <script lang="ts" module>
   /** What the player plays: a Work's lessons or tracks (`playlist.ts`), or one file. */
-  export interface Playing { queue: import('./model').Item[]; at: number; title: string; ticks: boolean }
+  export interface Playing {
+    queue: import('./model').Item[]; at: number; title: string; ticks: boolean
+    /** The Work it plays, which keeps where the person stopped; none for an Event or a file not on a card. */
+    work?: import('./model').Work
+  }
 </script>
 
 <script lang="ts">
@@ -8,21 +12,28 @@
   // of the window: a bar with the controls, and for a video a small picture above it, so the
   // catalog stays in use while it plays. One button makes the picture fill the window, with the
   // Work's lessons or tracks beside it. The file comes from the `media:` scheme (`media.rs`); one
-  // the web view cannot play goes to `onfail`, which asks the core why.
+  // the web view cannot play goes to `onfail`, which asks the core why. Each item starts where the
+  // person stopped (`startAt`), and each stop goes to `onplace`: a pause, a close, the end, and
+  // every 30 s while it plays.
   import { mediaSrc } from './api'
-  import { glued, isAudio, type Item } from './model'
+  import { glued, isAudio, type Item, type Work } from './model'
   import { playback } from './playback'
   import { goesOn } from './playlist'
   import { S } from './strings'
   import { watched } from './watch'
   import Icon from './Icon.svelte'
 
-  let { playing = $bindable(), next = $bindable(), onfail, onclose, onstopped }: {
+  let { playing = $bindable(), next = $bindable(), onfail, onclose, onstopped, startAt, onplace }: {
     playing: Playing; next: boolean
     /** `i` did not play (`playback.failed`). */
     onfail: (i: Item, why: string, chosen: boolean, drive: boolean) => void; onclose: () => void
     /** It stopped after `ALONE` items with no input. */
     onstopped: () => void
+    /** Where item `i` starts, in seconds. */
+    startAt: (i: Item) => number
+    /** It stopped in `i` of Work `w` at `at` of `length` seconds; `ended` when it played to the end,
+     * `playing` for a save while it plays on. */
+    onplace: (w: Work, i: Item, at: number, length: number, ended: boolean, playing: boolean) => void
   } = $props()
 
   const it = $derived(playing.queue[playing.at])
@@ -51,6 +62,30 @@
   })
 
   const fail = (why: string, drive: boolean) => onfail(it, why, !auto, drive)
+  /** Starts item `i` where the person stopped, and reports each stop of it. Only once it played: a
+   * file that failed, or one closed while it loads, keeps its position as it was. */
+  function keep(el: HTMLVideoElement, i: Item) {
+    // Taken now: on close the window has let go of what played by the time this reports it.
+    const w = playing.work
+    let started = false
+    const stop = (ended: boolean, playing = false) => { if (started && w) onplace(w, i, el.currentTime, el.duration, ended, playing) }
+    const on: Record<string, () => void> = {
+      loadedmetadata: () => { const s = startAt(i); if (s > 0 && s < el.duration - 1) el.currentTime = s },
+      playing: () => { started = true },
+      // At the end the pause comes just before `ended`, which reports it.
+      pause: () => { if (!el.ended) stop(false) },
+      ended: () => stop(true),
+    }
+    for (const [e, f] of Object.entries(on)) el.addEventListener(e, f)
+    const every = setInterval(() => { if (!el.paused) stop(false, true) }, 30_000)
+    return {
+      destroy() {
+        clearInterval(every)
+        for (const [e, f] of Object.entries(on)) el.removeEventListener(e, f)
+        if (!el.ended) stop(false)
+      },
+    }
+  }
   function ended() {
     if (goesOn({ on: next, ticks: playing.ticks, at: playing.at, length: playing.queue.length, alone })) {
       alone++
@@ -102,7 +137,7 @@
     {#key it.path}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={v} src={mediaSrc(it.path)} autoplay={!hold} onplay={() => { if (hold) { hold = false; auto = false } }} bind:paused bind:currentTime={time} bind:duration={length} bind:volume bind:muted
-        use:watched={{ path: it.path, video: !audio, onfail: fail }} onended={ended} onclick={toggle} ondblclick={() => (big = !big)}></video>
+        use:watched={{ path: it.path, video: !audio, onfail: fail }} use:keep={it} onended={ended} onclick={toggle} ondblclick={() => (big = !big)}></video>
     {/key}
   </div>
   {#if big && playing.queue.length > 1}
