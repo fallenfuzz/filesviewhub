@@ -1,5 +1,10 @@
 # The player reads files through its own scheme and docks at the foot of the window
 
+Checked on Linux on 2026-12-14: WebKitGTK 2.52 plays no media from a custom scheme, `media:`
+and Tauri's `asset:` alike, with every GStreamer plugin there (WebKit bug 146351, fixed in
+WebKit's main branch on 2026-12-11). The player plays on Linux once the AppImage is built with a
+WebKitGTK that has the fix (#38).
+
 ## Context
 
 `decisions/2026/12/13/video-and-audio-play-inside-the-app.md` decided that Video and Audio play
