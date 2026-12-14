@@ -75,7 +75,7 @@ Linux ships as an AppImage.
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
   `programs.rs` the program each type opens in; `logs.rs` the logs Settings, Log reads, the log plugin's
   setup and the early logger; `keeper.rs` the
-  catalog, the settings and every change to the catalog; `lib.rs` commands.
+  catalog, the settings and every change to them; `lib.rs` commands.
 - `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the
   catalog store in `lib/store.ts`, over `lib/api.ts` or `lib/memory.ts` (tests); Section changes and their Undo in `lib/changes.ts`; each kind's view levels and views in `lib/views.ts`; the
   cards shown in `lib/cards.ts`, their order in `lib/sort.ts`; each folder's own kind and
@@ -115,8 +115,8 @@ menus, a command bar. Where it departs from the earlier catalog page on purpose:
   fetched in full. Each request, and each redirect it is sent on, goes into `Logs/network.log`
   first. A chosen cover is kept in StoredData and wins over what the files give.
 - With Windows' ransomware protection (Controlled Folder Access) on, Windows stops the app writing
-  in Documents, Desktop, Pictures, Videos and Music; Save As then says "File not found". The save
-  dialogs start in Downloads for this reason.
+  in Documents, Desktop, Pictures, Videos and Music; Save As then says "File not found", so
+  save dialogs start in Downloads.
 - On Windows a name ending in a dot or a space (`Books.`, on a share served by Samba, WSL or a Mac)
   is reached only through its `\\?\` form: every read of a person's file goes through
   `store::named`, and File Explorer is never asked to show one. PowerShell's file cmdlets refuse a
@@ -188,8 +188,7 @@ menus, a command bar. Where it departs from the earlier catalog page on purpose:
   a move and its Undo across drives. `cargo test --release --lib resaved_in_a_real_folder --
   --ignored --nocapture` with `FVH_SHOTS` reads every JPEG under it (read-only) and prints the
   pictures found saved again (`decisions/2026/10/09/copies-include-pictures-saved-again.md`).
-- Insta360 test files in `tests/insta360/` are cut from real (start, trailer; serial
-  and location removed) by `tests/make_insta360_fixtures.py`.
+- `tests/make_insta360_fixtures.py` cuts `tests/insta360/` from real files, serial and location removed.
 - Thumbnail checks: `cargo test --lib fixtures -- --ignored --nocapture` (after `cargo build`)
   makes one from each file in `.scratch/fixtures`, which `tests/make_fixtures.py` makes.
 - A window changes the catalog, Marks and thumbnails only through `store`
@@ -200,8 +199,7 @@ menus, a command bar. Where it departs from the earlier catalog page on purpose:
   can wait for a catalog save (about 1 s), and a sync command would hold the window
   (`the_keeper_is_called_off_the_main_thread` in `lib.rs`). Never take the catalog while holding
   `keeper.settings()`: it panics in tests and the dev app.
-- In development the data folder is `src-tauri/target/debug/StoredData`; `FVH_DATA_DIR` points it
-  elsewhere. Scripts and tests write under `.scratch/` (gitignored).
+- In development the data folder is `src-tauri/target/debug/StoredData`; `FVH_DATA_DIR` moves it. Scripts and tests write under `.scratch/` (gitignored).
 - The icon files come from `icons/icon.svg`: `npx tauri icon icons/icon.svg` in `src-tauri/`
   (Windows), then delete the `android/`, `ios/` and `64x64.png` it also writes.
 - The build number is the commit count plus `EARLIER_BUILDS` in `src-tauri/build.rs`, so the dev
