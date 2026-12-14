@@ -1,11 +1,14 @@
 <script lang="ts">
   // The viewer for an event's photos (`decisions/2026/10/08/photos-is-a-section-kind-in-the-app.md`): one at full size over the dialog, with the
   // arrow keys or the side buttons moving through the event. A clip shows its frame and Enter
-  // plays it in the system's player. A type the window cannot draw (HEIC, TIFF) or a file only in
+  // plays it here, in the app's player, or in the system's player where its type opens there. A type the window cannot draw (HEIC, TIFF) or a file only in
   // the cloud shows its thumbnail and opens in the system's program instead; a file only in the
   // cloud opens after the person agrees to download it (App.svelte openFile).
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { thumbSrc } from './api'
+  import { api, mediaSrc, thumbSrc } from './api'
+  import { playback } from './playback'
+  import { watched } from './watch'
+  import { showError } from './toast.svelte'
   import { glued, type Item, type Thumb } from './model'
   import { isClip } from './photos'
   import { S } from './strings'
@@ -27,6 +30,16 @@
   const thumb = $derived(thumbOf(it))
   const reviewAgain = $derived(again?.(it))
   let loaded = $state('')
+  /** The clip playing here, by path. */
+  let playing = $state('')
+  /** A clip plays here when its type plays in the app; else it opens in its program. A file only
+   * in the cloud is downloaded only once the person agrees. */
+  async function play() {
+    try {
+      const r = await api.open(it.path)
+      if (r.play || r.cloud !== null && await playback.download(it.path, r.cloud)) playing = it.path
+    } catch (e) { showError(e) }
+  }
   let close: HTMLButtonElement
   // Focus goes back to what opened the viewer when it closes, if that is still there.
   const opener = document.activeElement as HTMLElement | null
@@ -39,7 +52,7 @@
     if (e.key === 'Enter' && e.repeat) { e.preventDefault(); e.stopPropagation(); return }
     // Enter plays a clip unless another button has focus.
     const free = !document.activeElement?.matches('button') || document.activeElement === close
-    if (e.key === 'Enter' && clip && free) { e.preventDefault(); e.stopPropagation(); onfile(it.path); return }
+    if (e.key === 'Enter' && clip && free && playing !== it.path) { e.preventDefault(); e.stopPropagation(); play(); return }
     const k = { ArrowLeft: -1, ArrowRight: 1, Escape: 0 }[e.key]
     if (k === undefined) return
     // Escape closes the viewer only, not the dialog under it.
@@ -60,9 +73,13 @@
       {#if DRAWN.has(ahead.ext) && !ahead.cloud}<link rel="prefetch" href={convertFileSrc(ahead.path, 'photo')} />{/if}
     {:else}
       {#if thumb}<img class="ph shown" src={thumbSrc(thumb.key)} alt={it.title} />{/if}
-      {#if clip}
+      {#if clip && playing === it.path}
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video class="clip" src={mediaSrc(it.path)} controls autoplay onplay={() => playback.pause()}
+          use:watched={{ path: it.path, video: true, onfail: (why, drive) => { const i = it; playing = ''; playback.failed(i, why, true, drive, () => (playing = i.path)) } }}></video>
+      {:else if clip}
         {#if it.cloud}<p class="why">{S.onlyInCloud}</p>{/if}
-        <button class="btn play" onclick={() => onfile(it.path)}>{S.playClip}</button>
+        <button class="btn play" onclick={play}>{S.playClip}</button>
       {:else}
         <p class="why">{it.cloud ? S.onlyInCloud : S.notDrawn}</p>
         <button class="btn" onclick={() => onfile(it.path)}>{S.openInProgram}</button>
@@ -92,6 +109,7 @@
   .viewer { position: fixed; inset: 0; z-index: 50; background: rgba(8, 10, 14, .96); color: #fff; display: grid; grid-template-rows: 1fr auto; grid-template-columns: minmax(0, 1fr); }
   .stage { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; padding: 16px 64px 0; }
   .stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .stage video.clip { position: absolute; inset: 16px 64px 0; width: calc(100% - 128px); height: calc(100% - 16px); object-fit: contain; background: #000; }
   .stage img.hide { position: absolute; opacity: 0; }
   .stage img.ph { width: min(100%, 1200px); height: 100%; filter: blur(2px); }
   .stage img.ph.shown { filter: none; width: auto; height: auto; max-height: 70%; }

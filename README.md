@@ -42,8 +42,8 @@ mounted somewhere else next time.
 
 Not there yet on Linux:
 
-- **Settings**, **Programs** has no list of programs. Each file opens in the program your
-  system uses for its type.
+- **Settings**, **Programs** has no list of programs. Each file other than video and music
+  opens in the program your system uses for its type.
 
 ### On a Mac
 
@@ -125,10 +125,20 @@ Apple silicon (M1 and later) and `...-macos-x64.dmg` for an Intel Mac. They need
   Explorer. A click opens videos, music, pictures, books and documents. Any other file
   (a program, a script, an archive, a web page, a file with no extension) is shown in File
   Explorer instead, unless you picked a program for its type.
+- Videos and music play in the app itself, in a player at the foot of the window, so you can
+  keep looking through your folders while a lesson or an audiobook plays. A video shows a small
+  picture above the player; the corner button makes it fill the window, with the course's
+  lessons beside it. In a course or an album the next one starts when one ends, three in a row
+  at most with no click or key from you; **Play next by itself** in the player or in
+  **Settings**, **Programs** turns this off. A file the player cannot play (an AVI, a WMA) opens
+  in the program Windows uses for it, and a message offers to always open that type there; when
+  it started by itself, the message only offers the program. On a drive that was unplugged the
+  player says so and opens nothing. Nothing is sent anywhere.
 - **Settings**, **Programs** lists every type of file in your folders by a plain name and its
   extension, for example "Subtitles (.srt)", and the program it opens in. A type with no program
   says **Not set**. **Change** offers the programs Windows offers for that type, Store apps
-  included, with a tick on the current one, or **Other program** for any `.exe`. A program you
+  included, with a tick on the current one, or **Other program** for any `.exe`. For video and
+  music it offers **FilesViewHub** first, the player in the app. A program you
   picked that is no longer installed is marked **Not installed**. **View** shows the list as a
   table by kind or by program. More than three types outside video, audio, pictures and books
   fold under **Other types**.
@@ -237,9 +247,9 @@ the kind from what is in the folder until you choose one.
   and use the arrow keys to move to the next day with photos. While it is open the folder
   columns fold into the **Folders** strip on the left; click it to open them.
 - Click a photo to see it full size. A photo that is one of a set of extra shots or copies
-  opens **Review** at its set instead (see below). Click a clip to play it in your video player. While you
+  opens **Review** at its set instead (see below). Click a clip to play it in the player. While you
   look at photos full size, the arrow keys stop on a clip too and show a frame of it; press
-  Enter to play it. Photos take no marks.
+  Enter to play it there. Photos take no marks.
 - At the top, choose **Photos and clips**, **Photos only** or **Clips only**, and **Best only**
   or **All**. **Best only** leaves out the extra shots of a moment (**+2** on the Best one shows
   them), copies and pictures you probably do not need; every count says how many are hidden.
@@ -327,7 +337,8 @@ the kind from what is in the folder until you choose one.
 - It makes a thumbnail for each card in the background, from a picture in the folder, a book's
   cover, a document's first page or a few frames of a video (point across a video's picture to
   step through them). The status bar shows how many are left. It also reads how long each video
-  and track is and how many pages a PDF has.
+  and track is and how many pages a PDF has. The player reads a video or a track a part at a
+  time as it plays.
 - It never downloads a Dropbox or OneDrive file that is only in the cloud. Such a file gets no
   thumbnail until it is on your PC. When you open one, the app first tells you its size and
   that Dropbox or OneDrive will download it to your PC, and opens it only if you say yes. A
@@ -361,7 +372,9 @@ the kind from what is in the folder until you choose one.
   protection is blocking the app there. Save in another folder, such as `Downloads`, or in
   Windows Security, **Ransomware protection**, **Allow an app through Controlled folder
   access**, add `FilesViewHub.exe`.
-- **A video in MKV or TS will not play inside the app.** It opens in your video player instead.
+- **A video or a track will not play inside the app** (an AVI or a WMA, for example). It opens in
+  the program Windows uses for it. The message that says so offers to always open that type
+  there; **Settings**, **Programs** sets it back to **FilesViewHub**.
 - **On Linux, it says FUSE is missing.** Install `fuse2` (Arch: `sudo pacman -S fuse2`), or start
   it with `--appimage-extract-and-run`.
 - **On Linux, the window stays empty** (seen with some NVIDIA drivers). Start it with

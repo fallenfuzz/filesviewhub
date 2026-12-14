@@ -2,6 +2,7 @@
   // Settings: Folders, Sections, Marks, Programs, Storage, "What this app does", Log, Help and Licences (`decisions/2026/09/30/work-id-is-its-path.md`, `decisions/2026/10/05/checked-folders-on-any-drive.md`, `decisions/2026/10/05/nothing-hidden-no-network-by-default.md`, `decisions/2026/10/05/app-data-local-cache-movable.md`, `decisions/2026/10/05/section-kind-guessed-and-changeable.md`).
   import { onMount, tick } from 'svelte'
   import { api } from './api'
+  import { playback } from './playback'
   import { relIn, size, type Catalog, type Info, type Marks, type Section, type Tab } from './model'
   import { KINDS, S, TOOL_USE } from './strings'
   import { candidates, nameOf, orphansOf, sectionOf } from './orphans'
@@ -59,6 +60,7 @@
     tick().then(() => heading?.focus())
   })
   let gap = $state(4)
+  let playNext = $state(true)
 
   onMount(async () => {
     dialog.showModal()
@@ -68,6 +70,7 @@
     info = await api.info()
     const st = await api.settings()
     gap = st.photo_gap ?? 4
+    playNext = st.play_next ?? true
   })
 
   async function run(f: () => Promise<void>) {
@@ -273,6 +276,11 @@
         {/if}
       {:else if tab === 'programs'}
         <h3 tabindex="-1" bind:this={heading}>{S.tabPrograms}</h3>
+        <fieldset class="choices">
+          <legend>{S.player}</legend>
+          <label><input type="checkbox" checked={playNext} onchange={e => { const on = e.currentTarget.checked; run(async () => { playNext = (await api.setPlayNext(on)).play_next; playback.setNext(playNext) }) }} />
+            <span>{S.playNext}<small class="muted">{S.playNextWhat}</small></span></label>
+        </fieldset>
         <ProgramsView onerror={e => (error = e)} onsaved={saved} />
       {:else if tab === 'storage'}
         <h3 tabindex="-1" bind:this={heading}>{S.tabStorage}</h3>

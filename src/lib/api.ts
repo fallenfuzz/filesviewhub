@@ -49,7 +49,14 @@ export const api = {
   moveMark: (from: string, to: string) => invoke<Marks>('move_mark', { from, to }),
   forgetMarks: (ids: string[], items: [string, string][]) => invoke<Marks>('forget_marks', { ids, items }),
   /** Opens a file; a file only in the cloud opens only with `download`, else its size comes back. */
-  open: (path: string, download = false) => invoke<number | null>('open', { path, download }),
+  /** Opens a file, or says it is only in the cloud (its size) or plays in the app's player; `outside` opens it in its program all the same. */
+  open: (path: string, download = false, outside = false) => invoke<{ cloud: number | null; play: boolean }>('open', { path, download, outside }),
+  /** Why a file the player stopped on for `why` did not play: its drive is away, it is gone, its drive refuses to read it, or it can be read. The log keeps both. */
+  mediaState: (path: string, why: string) => invoke<'away' | 'gone' | 'unreadable' | 'outside' | 'cloud' | 'readable'>('media_state', { path, why }),
+  mediaHasVideo: (path: string) => invoke<boolean>('media_has_video', { path }),
+  /** The name of the system's program for a file's type, which the player could not play. */
+  mediaProgram: (path: string) => invoke<string | null>('media_program', { path }),
+  setPlayNext: (on: boolean) => invoke<Settings>('set_play_next', { on }),
   /** Shows a file or folder selected in its parent folder; `open` opens a folder itself. */
   reveal: (path: string, open = false) => invoke<void>('reveal', { path, open }),
   info: () => invoke<Info>('info'),
@@ -121,3 +128,6 @@ export const newRound = () => { round++ }
 
 /** A thumbnail from the cache, served by the app's `thumb` protocol. */
 export const thumbSrc = (key: string) => convertFileSrc(key, 'thumb') + (round ? `?r=${round}` : '')
+
+/** The address the player reads a Video or Audio file from (`media.rs`). */
+export const mediaSrc = (path: string) => convertFileSrc(path, 'media')

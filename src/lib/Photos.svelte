@@ -312,7 +312,7 @@
   // ---------- the viewer ----------
   let viewing = $state<{ list: { w: Work; i: Item }[]; at: number } | null>(null)
   let at = $state(-1)
-  /** A clip opens in the system's player, as a lesson does; a Photo in a set of Similar shots or
+  /** A clip plays in the player, as a lesson does; a Photo in a set of Similar shots or
    * Copies opens Review of its day at that set; anything else opens in the viewer. */
   function view(list: { w: Work; i: Item }[], k: number) {
     const { w, i } = list[k]

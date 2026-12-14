@@ -30,7 +30,7 @@ export class MemoryApi implements CatalogApi, ChangesApi {
   private away = new Set<string>()
   private marked = new Set<string>()
   /** The settings: a checked folder for each Section whose id is a checked folder's (`{serial}:{path}`). */
-  settingsHeld: Settings = { v: 1, folders: [], cache_dir: null, ui: null, open_with: {}, photo_gap: 4, folder_kinds: {}, offered: [] }
+  settingsHeld: Settings = { v: 1, folders: [], cache_dir: null, ui: null, open_with: {}, photo_gap: 4, folder_kinds: {}, offered: [], play_next: true }
   /** The commands called, by name, in order. */
   calls: string[] = []
   private failAt = new Map<string, number>()

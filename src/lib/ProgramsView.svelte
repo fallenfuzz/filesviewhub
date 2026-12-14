@@ -3,7 +3,7 @@
   // two views the person picks: Table (by kind) and By program.
   import { onMount, tick } from 'svelte'
   import { api } from './api'
-  import type { Program, ProgramList, ProgramRow, ProgramsView } from './model'
+  import { PLAYER, type Program, type ProgramList, type ProgramRow, type ProgramsView } from './model'
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
 
@@ -21,7 +21,9 @@
   }
   onMount(load)
 
-  const shown = (r: ProgramRow) => r.yours ?? r.default
+  /** The app's player, where a Video or Audio type plays in it. */
+  const player = (r: ProgramRow) => r.choices.find(p => p.id === PLAYER)
+  const shown = (r: ProgramRow) => (r.inside ? player(r) : null) ?? r.yours ?? r.default
   const key = (p: Program) => p.id || p.name
   /** A program's place on disk for its hover, as folders show theirs; a Store app has none. */
   const where = (p: Program | null | undefined) => (p && /^([A-Za-z]:\\|\\\\|\/)/.test(p.id) ? p.id : undefined)
@@ -61,10 +63,18 @@
   // Picking the system's program clears the choice, except for a type the app does not start
   // by itself: there the choice is what lets it open at all.
   const pick = (r: ProgramRow, p: Program) => {
+    // The player, or the system's program for a type the player plays: the core keeps which.
+    if (player(r) && (p.id === PLAYER || same(r.default?.id, p.id))) return run(async () => {
+      await api.setOpenWith(r.ext, p.id === PLAYER ? PLAYER : null)
+      close()
+      await load()
+      onsaved()
+    })
     if (same(r.default?.id, p.id) && !r.reveals) return reset(r)
     return run(async () => {
       await api.setOpenWith(r.ext, p.id)
-      r.yours = p; r.gone = false
+      // A type the player played no longer does: the core says what the row shows now.
+      if (player(r)) await load(); else { r.yours = p; r.gone = false }
       close()
       onsaved()
     })
@@ -79,6 +89,7 @@
   })
   const reset = (r: ProgramRow) => run(async () => {
     await api.setOpenWith(r.ext, null)
+    if (player(r)) { close(); await load(); onsaved(); return }
     r.yours = null; r.gone = false
     close()
     onsaved()
@@ -136,10 +147,10 @@
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="menu" role="menu" aria-label={S.changeProgramFor(r.ext)} tabindex="-1" onkeydown={keys}>
       {#each r.choices as p (p.id)}
-        {@const on = same(shown(r)?.id, p.id) && !(r.reveals && !r.yours)}
+        {@const on = r.inside ? p.id === PLAYER : same(shown(r)?.id, p.id) && !(r.reveals && !r.yours)}
         <button role="menuitemradio" title={where(p)} aria-checked={on} disabled={busy} onclick={() => pick(r, p)}>
           <span class="tick" aria-hidden="true">{on ? '✓' : ''}</span>{@render icon(p)}<span class="nm">{p.name}</span>
-          {#if same(r.default?.id, p.id)}<span class="def">{S.systemDefault}</span>{/if}
+          {#if same(r.default?.id, p.id)}<span class="def">{S.systemDefault}</span>{:else if p.id === PLAYER}<span class="def">{S.playsHere}</span>{/if}
         </button>
       {/each}
       {#if r.choices.length}<hr />{/if}

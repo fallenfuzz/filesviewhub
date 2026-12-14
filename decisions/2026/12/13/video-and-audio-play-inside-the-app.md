@@ -1,6 +1,10 @@
 # Video and audio play inside the app; books stay in the person's program
 
-Decided, not built yet. The build and its detailed rules: #36 (the player), #37 (resume and
+Its part on serving the files is superseded on 2026-12-14 by
+`decisions/2026/12/14/the-player-reads-files-through-its-own-scheme.md`: the app's own `media:`
+scheme serves them, since Tauri's asset scope cannot take a folder back. The player is built (#36).
+
+The build and its detailed rules: #36 (the player), #37 (resume and
 Ticks), #38 (Linux), #39 (macOS).
 
 ## Context

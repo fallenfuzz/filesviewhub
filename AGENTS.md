@@ -73,7 +73,7 @@ Linux ships as an AppImage.
   page counts; `covers.rs` covers stored inside books and Office files; `pdf.rs` the PDFium child
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
-  `programs.rs` the program each type opens in; `logs.rs` the logs Settings, Log reads, the log plugin's
+  `programs.rs` the program each type opens in; `media.rs` the player's files; `logs.rs` the logs Settings, Log reads, the log plugin's
   setup and the early logger; `keeper.rs` the
   catalog, the settings and every change to them; `lib.rs` commands.
 - `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the
@@ -85,7 +85,7 @@ Linux ships as an AppImage.
   `lib/Sample.svelte`; menu items built in `lib/Library.svelte` (Photos' years, months and Events
   too, handed to `lib/Photos.svelte`); Review is `lib/Review.svelte`, in its own window
   `lib/ReviewWindow.svelte` (`decisions/2026/10/27/review-has-its-own-window.md`); Choose a cover…
-  is `lib/CoverPicker.svelte`; Settings, Help renders `README.md` through `vite.config.ts`;
+  is `lib/CoverPicker.svelte`; the player `lib/Player.svelte`, `lib/play*.ts`; Settings, Help renders `README.md` through `vite.config.ts`;
   Settings, Licences is `lib/Licences.svelte`.
 - `README.md` is for people and shows in Help (pictures in `README-files/`).
 - `scripts/fetch-tools.mjs`: the bundled tools, pinned by SHA-256. `scripts/notices.mjs`: the

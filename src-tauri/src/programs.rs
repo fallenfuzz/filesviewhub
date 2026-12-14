@@ -65,6 +65,8 @@ pub struct Row {
     pub default: Option<Program>,
     /// Programs the system offers for it, the default among them.
     pub choices: Vec<Program>,
+    /// It plays in the app's player (`with_player`).
+    pub inside: bool,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -142,9 +144,72 @@ pub fn list(types: Vec<(String, usize, Option<String>)>, open_with: &BTreeMap<St
                     out.icons.insert(key.clone(), icon);
                 }
             }
-            out.rows.push(Row { reveals: reveals(&ext), group: group(&ext), ext, files, yours, gone, default, choices });
+            out.rows.push(Row { reveals: reveals(&ext), group: group(&ext), ext, files, yours, gone, default, choices, inside: false });
         }
     });
+    out
+}
+
+/// The id Settings, Programs gives the app's own player (`media.rs`). It is never stored in
+/// `open_with`: choosing it removes the type's program there, so an older app opens it in the
+/// system's program.
+pub const INSIDE: &str = "filesviewhub:player";
+
+/// Video and Audio play in the app where the person chose nothing, except on macOS until seeking
+/// is checked on a Mac (#39).
+pub const INSIDE_BY_DEFAULT: bool = !cfg!(target_os = "macos");
+
+/// Whether a file of type `ext` plays in the app: a Video or Audio type with no program picked in
+/// `open_with`, set to play in the app or left to `INSIDE_BY_DEFAULT`.
+pub fn plays_inside(s: &crate::store::Settings, ext: &str) -> bool {
+    matches!(class_of(ext), Some(Class::Video | Class::Audio)) && !s.open_with.contains_key(ext) && *s.plays.get(ext).unwrap_or(&INSIDE_BY_DEFAULT)
+}
+
+/// Sets the program type `ext` opens in: `INSIDE` for the app's player, `None` for the system's
+/// program, or a program's id. For a Video or Audio type, the player and the system's program are
+/// kept in `plays` where they differ from `INSIDE_BY_DEFAULT`.
+pub fn choose(s: &mut crate::store::Settings, ext: &str, program: Option<&str>) {
+    let media = matches!(class_of(ext), Some(Class::Video | Class::Audio));
+    s.plays.remove(ext);
+    match program {
+        Some(INSIDE) if media => {
+            s.open_with.remove(ext);
+            if !INSIDE_BY_DEFAULT {
+                s.plays.insert(ext.to_string(), true);
+            }
+        }
+        Some(INSIDE) => {}
+        Some(p) => {
+            s.open_with.insert(ext.to_string(), p.to_string());
+        }
+        None => {
+            s.open_with.remove(ext);
+            if media && INSIDE_BY_DEFAULT {
+                s.plays.insert(ext.to_string(), false);
+            }
+        }
+    }
+}
+
+/// The app's player as a program of Settings, Programs: offered first for each Video and Audio
+/// type, and shown as the type's program where it plays in the app. A type set to the system's
+/// program where the player is the default shows that program as the person's choice.
+pub fn with_player(mut out: Programs, s: &crate::store::Settings) -> Programs {
+    let player = Program { id: INSIDE.into(), name: "FilesViewHub".into() };
+    let mut any = false;
+    for r in out.rows.iter_mut().filter(|r| matches!(class_of(&r.ext), Some(Class::Video | Class::Audio))) {
+        any = true;
+        r.choices.insert(0, player.clone());
+        r.inside = plays_inside(s, &r.ext);
+        match s.plays.get(&r.ext) {
+            Some(true) => r.yours = Some(player.clone()),
+            Some(false) if r.yours.is_none() => r.yours = r.default.clone(),
+            _ => {}
+        }
+    }
+    if any {
+        out.icons.insert(INSIDE.into(), png_url(include_bytes!("../icons/32x32.png")));
+    }
     out
 }
 
@@ -673,6 +738,32 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_player_is_never_written_into_open_with() {
+        let mut s = crate::store::Settings::default();
+        assert_eq!(plays_inside(&s, "mp4"), INSIDE_BY_DEFAULT);
+        assert!(!plays_inside(&s, "pdf"), "a book never plays inside");
+        choose(&mut s, "mp4", Some(r"C:\VLC\vlc.exe"));
+        assert!(!plays_inside(&s, "mp4"));
+        choose(&mut s, "mp4", Some(INSIDE));
+        assert!(plays_inside(&s, "mp4"));
+        assert!(s.open_with.is_empty(), "an older app finds no program, so it opens the system's");
+        choose(&mut s, "mp4", None);
+        assert!(!plays_inside(&s, "mp4"), "the system's program, picked");
+        assert!(s.open_with.is_empty());
+        choose(&mut s, "mp4", Some(INSIDE));
+        assert_eq!(s.plays.is_empty(), INSIDE_BY_DEFAULT, "the default is not stored");
+        choose(&mut s, "pdf", Some(INSIDE));
+        assert!(s.open_with.is_empty() && !s.plays.contains_key("pdf"), "only Video and Audio take the player");
+    }
+
+    #[test]
+    fn settings_without_the_player_fields_read_as_before() {
+        let s: crate::store::Settings = serde_json::from_str(r#"{"v":1,"folders":[],"open_with":{"avi":"x"}}"#).unwrap();
+        assert!(s.play_next && s.plays.is_empty());
+        assert!(!plays_inside(&s, "avi"), "a program picked before keeps its type");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

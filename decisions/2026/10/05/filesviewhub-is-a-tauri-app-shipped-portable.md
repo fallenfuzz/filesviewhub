@@ -1,5 +1,10 @@
 # FilesViewHub is a Tauri app with a Rust core, shipped as a portable zip
 
+Its part on opening every file in the person's own program is superseded on 2026-12-14 by
+`decisions/2026/12/13/video-and-audio-play-inside-the-app.md` and
+`decisions/2026/12/14/the-player-reads-files-through-its-own-scheme.md`: Video and Audio play in
+the app's player, and any other file still opens in the person's program.
+
 The Hub becomes a desktop app, FilesViewHub: Tauri 2 with a Rust core (scanning, watching,
 thumbnails, the catalog) and a TypeScript UI in the system web view (WebView2 on Windows,
 WKWebView on macOS). Windows comes first, macOS next. It ships as a portable zip, the `.exe` plus a

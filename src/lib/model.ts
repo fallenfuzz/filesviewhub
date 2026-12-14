@@ -40,6 +40,10 @@ export interface Settings { v: number; folders: CheckedFolder[]; cache_dir: stri
   folder_kinds?: Record<string, FolderSetting>
   /** The Sections whose offer of a kind per folder was answered or put away (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`). */
   offered?: string[]
+  /** Video and Audio types set to play in the app (true) or in the system's program (false). */
+  plays?: Record<string, boolean>
+  /** In a Work that takes Ticks, the next lesson or track starts by itself. */
+  play_next: boolean
 }
 /** What an item is to its Work: lessons, tracks and titles take Ticks; the rest do not (`decisions/2026/09/29/ticks-offer-the-mark-never-set-it.md`). */
 export type Role = 'main' | 'doc' | 'cc' | 'code'
@@ -193,7 +197,11 @@ export type ProgramsView = 'table' | 'programs'
 export interface LogEntry { date: string; time: string; utc: boolean; level: string; topic: string; parts: { text: string; path: boolean }[] }
 /** A program, by what `open_with` stores (programs.rs). An empty id: one the system names but offers no handler for. */
 export interface Program { id: string; name: string }
-export interface ProgramRow { ext: string; group: string; files: number; reveals: boolean; yours: Program | null; gone: boolean; default: Program | null; choices: Program[] }
+export interface ProgramRow { ext: string; group: string; files: number; reveals: boolean; yours: Program | null; gone: boolean; default: Program | null; choices: Program[]
+  /** It plays in the app's player (`programs.rs` `with_player`). */
+  inside: boolean }
+/** The id of the app's own player among the programs (`programs.rs` `INSIDE`). */
+export const PLAYER = 'filesviewhub:player'
 /** The rows, and the icons as data URLs by program id (or name, for a program with no id). */
 export interface ProgramList { rows: ProgramRow[]; icons: Record<string, string>; listed: boolean }
 export interface Picked { checked: string[]; unchecked: string[] }
@@ -266,6 +274,10 @@ export const COLORS = ['#D9822B', '#3A7BD5', '#8A63C2', '#2E9E6A', '#C2456B', '#
 
 const VIDEO = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mpg', 'mpeg', '3gp', 'vob', 'insv', 'lrv'])
 const AUDIO = new Set(['mp3', 'm4a', 'm4b', 'aac', 'flac', 'ogg', 'opus', 'wav', 'wma'])
+/** A Video or Audio file, which the player can be asked to play: the types the core's `media:`
+ * scheme serves (`scan.rs` `class_of`), which leaves out `.vob`. */
+export const playable = (ext: string) => ext !== 'vob' && (VIDEO.has(ext) || AUDIO.has(ext))
+export const isAudio = (ext: string) => AUDIO.has(ext)
 /** A title as drawn: a leading number ("1. ", "02 ", "3) ", "4 - "), kept or a title's own, stays on the
  * line of the word after it, so a long word never leaves it alone on the first line. */
 export const glued = (t: string) => t.replace(/^(\d{1,3})(\.|\)| -)? (?=\S)/, (_, n: string, m = '') => `${n}${m.replace(' ', '\u00a0')}\u00a0`)

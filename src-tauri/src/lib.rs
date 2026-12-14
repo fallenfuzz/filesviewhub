@@ -5,6 +5,7 @@ mod drives;
 mod keeper;
 mod logs;
 mod marks;
+mod media;
 mod moves;
 mod packed;
 mod pdf;
@@ -1205,10 +1206,9 @@ fn set_open_with(state: State<AppState>, ext: String, program: Option<String>) -
     if program.as_deref().is_some_and(|p| programs::refused(&ext, p)) {
         return Err(format!("A .{ext} file is a program or script, so it is not opened by a program that runs it."));
     }
-    match program {
-        Some(p) if !ext.is_empty() => s.open_with.insert(ext, p),
-        _ => s.open_with.remove(&ext),
-    };
+    if !ext.is_empty() {
+        programs::choose(&mut s, &ext, program.as_deref());
+    }
     store::save(&store::settings_file(), &*s)?;
     Ok(s.clone())
 }
@@ -1444,14 +1444,34 @@ fn inside_away(state: &AppState, path: &str) -> bool {
         && state.keeper.with_catalog(|c, _| c.sections.iter().any(|s| !s.online && !s.gone && store::within(Path::new(path), Path::new(&s.path))))
 }
 
+/// What `open` did: opened or showed the file (both `false`), left a file only in the cloud for
+/// the UI to ask first (`cloud`, its size), or left a Video or Audio file to the app's player (`play`).
+#[derive(Serialize, Default)]
+struct Opened {
+    cloud: Option<u64>,
+    play: bool,
+}
+
 /// Opens a file. A program the person picked is reached through the shell, which can take a
 /// moment, so the command runs off the main thread. A file only in the cloud is not opened
 /// unless `download` is set, since opening it makes the cloud app download it: its size comes
-/// back instead, for the UI to ask first.
+/// back instead, for the UI to ask first. A type that plays in the app is left to the player
+/// (`programs::plays_inside`), unless `outside`: the player could not play it.
 #[tauri::command]
-async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download: Option<bool>) -> Result<Option<u64>, String> {
+async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download: Option<bool>, outside: Option<bool>) -> Result<Opened, String> {
+    let path_given = path.clone();
     let path = plain_unc(checked_file(&state, &path)?);
     let ext = type_of(&path);
+    let inside = outside != Some(true) && programs::plays_inside(&state.keeper.settings(), &ext);
+    if inside && download != Some(true) && let Some(m) = std::fs::metadata(store::named(Path::new(&path))).ok().filter(scan::is_cloud) {
+        return Ok(Opened { cloud: Some(m.len()), play: false });
+    }
+    if inside {
+        if download == Some(true) {
+            media::approve(&path_given);
+        }
+        return Ok(Opened { cloud: None, play: true });
+    }
     // One that runs what it opens is never taken for a program or script type (`programs::refused`).
     let program = state.keeper.settings().open_with.get(&ext).cloned().filter(|p| !programs::refused(&ext, p));
     // Only a type the catalog knows opens from a click on its name; any other is shown in its
@@ -1461,11 +1481,11 @@ async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download
         if let Some(why) = unshowable(&path) {
             return Err(why);
         }
-        return app.opener().reveal_item_in_dir(&path).map(|_| None).map_err(err);
+        return app.opener().reveal_item_in_dir(&path).map(|_| Opened::default()).map_err(err);
     }
     if download != Some(true) && let Some(m) = std::fs::metadata(&path).ok().filter(scan::is_cloud) {
         log::info!("not opened yet: {path} is only in the cloud");
-        return Ok(Some(m.len()));
+        return Ok(Opened { cloud: Some(m.len()), play: false });
     }
     log::info!("open {path}{}", if download == Some(true) { " (downloads it from the cloud first)" } else { "" });
     let r = match program {
@@ -1482,16 +1502,16 @@ async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download
     if let Err(e) = &r {
         log::warn!("cannot open {path}: {e}");
     }
-    r.map(|_| None)
+    r.map(|_| Opened::default())
 }
 
 /// Settings, Programs: each type in the catalog with the program it opens in (`programs.rs`).
 /// Asking the shell takes a moment per type, so it runs off the main thread.
 #[tauri::command]
 async fn program_list(state: State<'_, AppState>) -> Result<programs::Programs, String> {
-    let open_with = state.keeper.settings().open_with.clone();
-    let types = state.keeper.with_catalog(|c, _| programs::types(c, &open_with));
-    tauri::async_runtime::spawn_blocking(move || programs::list(types, &open_with)).await.map_err(err)
+    let settings = state.keeper.settings().clone();
+    let types = state.keeper.with_catalog(|c, _| programs::types(c, &settings.open_with));
+    tauri::async_runtime::spawn_blocking(move || programs::with_player(programs::list(types, &settings.open_with), &settings)).await.map_err(err)
 }
 
 /// On Windows the file opens through Explorer, so the program it opens in sees a signed parent:
@@ -1980,6 +2000,14 @@ pub fn run() {
                 }.unwrap());
             });
         })
+        .register_asynchronous_uri_scheme_protocol("media", |ctx, req, responder| {
+            // `media://localhost/<path>` (on Windows `http://media.localhost/<path>`): one range of
+            // a Video or Audio file in a checked folder, for the player (`media.rs`).
+            let app = ctx.app_handle().clone();
+            let path = percent_decode(req.uri().path().trim_start_matches('/'));
+            let range = req.headers().get("range").and_then(|r| r.to_str().ok()).map(str::to_string);
+            std::thread::spawn(move || responder.respond(media::respond(&app, &path, range.as_deref())));
+        })
         .manage(state)
         .setup(move |app| {
             let _ = APP.set(app.handle().clone());
@@ -2055,7 +2083,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             drives, folders, settings, picked, set_folders, catalog, catalog_part, catalog_unlisted, scan, drives_away, forget_folder, set_section, rename_section, preview_kind, preview_folder, set_folder, split_folder, put_back, suggest_kinds, set_offered, stop_preview, marks, set_mark, put_marks, set_ticks, move_mark, forget_marks, open, reveal, info,
             pick_folder, set_cache_dir, set_aside, bring_pick, bring_data, brought_from, read_log, set_ui, thumbs, details, export_marks, import_marks, clear_marks, set_opened, clear_opened, set_open_with, pick_program, want_thumbs, rebuild_thumbs, cover_words, find_covers, cover_round, cover_preview, use_web_cover, pick_cover_file, read_cover, keep_cover, has_cover, remove_cover, restore_cover, read_network_log, log_entries, program_list,
-            notices, open_web, photo_sort, set_review, forget_review, restore_review, save_move_script, set_photo_gap, move_plan, set_move_to, move_set_aside, undo_move, last_move, open_review, review_request
+            notices, open_web, photo_sort, set_review, forget_review, restore_review, save_move_script, set_photo_gap, move_plan, set_move_to, move_set_aside, undo_move, last_move, open_review, review_request, media::media_state, media::media_program, media::media_has_video, media::set_play_next
         ])
         .build(tauri::generate_context!())
         .expect("error while running FilesViewHub")

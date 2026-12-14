@@ -25,6 +25,9 @@
   import { homesOf, kindAt, loadFolders, rules, setCaseDefault, setCaseKept } from './lib/folders.svelte'
   import { Changes, folderId } from './lib/changes'
   import ToastBox from './lib/ToastBox.svelte'
+  import Player, { type Playing } from './lib/Player.svelte'
+  import { startAt, takesTicks } from './lib/playlist'
+  import { playback } from './lib/playback'
   import { hideError, hideToast, showError, showToast } from './lib/toast.svelte'
 
   let ready = $state(false)
@@ -253,19 +256,72 @@
     await store.drivesAway().catch(() => {})
   }
   /** Opens a file; a file of Work `w` puts the Work first on Home's Recently opened. */
+  /** What the player plays, or null (`Player.svelte`). */
+  let playing: Playing | null = $state(null)
+  let playNext = $state(true)
   async function openFile(path: string, w?: Work) {
     hideError()
     if (awayToast(path)) return
     try {
       // A file only in the cloud downloads as it opens, so the person is asked first.
-      const cloud = await api.open(path)
-      if (cloud !== null) {
-        if (!await ask(S.downloadSure(path.replace(/^.*[\\/]/, ''), size(cloud)), S.downloadOpen)) return
-        await api.open(path, true)
+      let r = await api.open(path)
+      if (r.cloud !== null) {
+        if (!await ask(S.downloadSure(path.replace(/^.*[\\/]/, ''), size(r.cloud)), S.downloadOpen)) return
+        r = await api.open(path, true)
       }
+      if (r.play) await play(path, w)
       if (w) store.setMarks(await api.setOpened(w.id))
     } catch (e) { showError(e) }
   }
+  /** Plays a file in the player, with the rest of its Work's lessons or tracks after it. The Work
+   * dialog closes, so the catalog and the player are in use while it plays. */
+  async function play(path: string, w?: Work) {
+    const name = path.replace(/^.*[\\/]/, '')
+    const alone: Item = { name, rel: name, path, ext: name.replace(/^.*\./, '').toLowerCase(), size: 0, mtime: 0, cloud: false, key: name, title: name.replace(/\.[^.]*$/, ''), group: '', role: 'main' }
+    const s = startAt(w, path) ?? { queue: [alone], at: 0 }
+    playNext = (await api.settings()).play_next
+    opened = null
+    playing = { ...s, title: w?.title ?? s.queue[0].title, ticks: takesTicks(w) && s.queue.length > 1 }
+  }
+  /** The player could not play `i`: a drive away or a file gone says so and opens nothing; a file
+   * that can be read opens in the system's program when the person `chosen` it and its format
+   * failed, with a toast that keeps it there for its type, and is offered there otherwise. A file
+   * only in the cloud is downloaded and played `again` only once the person agrees. */
+  async function playFailed(i: Item, why: string, chosen: boolean, drive: boolean, again?: () => void) {
+    const st = await api.mediaState(i.path, why).catch(() => 'unreadable' as const)
+    if (st === 'away') return showToast(S.playAway(catalog.sections.find(s => isUnder(i.path, s.path))?.drive ?? ''))
+    if (st === 'gone') return showToast(S.playGone(i.name))
+    if (st === 'unreadable') return showToast(S.playUnreadable(i.name))
+    if (st === 'outside') return
+    try {
+      if (st === 'cloud') {
+        const r = await api.open(i.path)
+        if (r.cloud !== null && again && (await download(i.path, r.cloud))?.play) again()
+        return
+      }
+      const open = async () => {
+        // Only a file only in the cloud the person agreed to play is downloaded for the program.
+        const r = await api.open(i.path, false, true)
+        if (r.cloud !== null && await askDownload(i.path, r.cloud)) await api.open(i.path, true, true)
+      }
+      // The drive read the first byte but failed the player: it is offered, never opened, as asking
+      // the drive for the program's name can wait as long as the read did.
+      if (drive) return showToast(S.playUnreadable(i.name), undefined, { label: S.openInProgram, run: () => open().catch(showError) })
+      const program = await api.mediaProgram(i.path)
+      if (!chosen) return showToast(S.playCannot(i.name), undefined, { label: S.openInNamed(program), run: () => open().catch(showError) })
+      await open()
+      showToast(S.playOutside(i.name, program), undefined, { label: S.alwaysOpenIn(i.ext, program), run: async () => {
+        try { await api.setOpenWith(i.ext, null); showToast(S.alwaysSet(i.ext)) } catch (e) { showError(e) }
+      } })
+    } catch (e) { showError(e) }
+  }
+  const askDownload = (path: string, bytes: number) => ask(S.downloadSure(path.replace(/^.*[\\/]/, ''), size(bytes)), S.downloadOpen)
+  /** Asks before a file only in the cloud of `bytes` downloads, then opens it, which lets it play
+   * here; null when the person says no. */
+  const download = async (path: string, bytes: number) => await askDownload(path, bytes) ? api.open(path, true) : null
+  playback.failed = playFailed
+  playback.download = async (path, bytes) => !!(await download(path, bytes))?.play
+  playback.setNext = on => { playNext = on }
   async function clearOpened() {
     if (!await ask(S.clearOpenedSure, S.clear, true)) return
     try { store.setMarks(await api.clearOpened()) } catch (e) { showError(e) }
@@ -471,6 +527,13 @@
       {notes} {shotsLeft} onreview={review} onmove={(p, scope) => (movingAside = { place: p, scope })}
       onfolder={folderSettings} reading={!!reading} onreread={rescan} onrethumb={rethumb} onchoosecover={t => (coverFor = t)} onremovecover={removeCover} onsettings={t => (settingsTab = t)} onforget={forget} onwork={openById} {changes} onagain={reviewAgain} />
   {/if}
+  {#if playing}
+    {#key playing}
+      <Player bind:playing bind:next={() => playNext, v => { playNext = v; api.setPlayNext(v).catch(showError) }} onclose={() => (playing = null)}
+        onfail={(i, why, chosen, drive) => { const was = playing; playing = null; playFailed(i, why, chosen, drive, () => { if (was) playing = { ...was } }) }}
+        onstopped={() => showToast(S.playedStopped)} />
+    {/key}
+  {/if}
   <footer bind:this={bar}>
     <div class="left">
     <span class="state" class:live={!!reading} title={readTip}>{#if !reading && partAgo && partRead}<!-- A long folder name is cut, never the time. --><span class="pn" dir="auto">{partRead.name}</span><span class="pa">{S.folderReadAgo('', partAgo)}</span>{:else}{readState}{/if}</span>
@@ -520,7 +583,8 @@
 <style>
   .skip { position: absolute; left: -9999px; top: 6px; z-index: 10; background: var(--field); padding: 6px 10px; border-radius: 6px; }
   .skip:focus { left: 8px; }
-  .app { height: 100%; display: grid; grid-template-rows: 44px 1fr 30px; }
+  .app { height: 100%; display: grid; grid-template-rows: 44px 1fr auto 30px; }
+  .app > footer { grid-row: 4; }
   .welcome { padding: 28px 40px 20px; display: flex; flex-direction: column; min-height: 0; max-width: 820px; width: 100%; margin: 0 auto; }
   .welcome h1 { margin: 0 0 6px; font-size: 26px; }
   .welcome p { margin: 0 0 16px; max-width: 70ch; }

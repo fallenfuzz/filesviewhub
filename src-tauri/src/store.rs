@@ -163,6 +163,19 @@ pub struct Settings {
     /// is made once per Section, and again only from its Section settings.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub offered: std::collections::BTreeSet<String>,
+    /// Video and Audio types the person set to play in the app (`true`) or in the system's program
+    /// (`false`); any other plays as `programs::plays_inside` says. FilesViewHub is never written
+    /// into `open_with`, so an older app opens these types in the system's program
+    /// (`decisions/2026/12/14/the-player-reads-files-through-its-own-scheme.md`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plays: std::collections::BTreeMap<String, bool>,
+    /// In a Work that takes Ticks, the next lesson or track starts by itself.
+    #[serde(default = "yes")]
+    pub play_next: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn gap_hours() -> u32 {
@@ -171,7 +184,7 @@ fn gap_hours() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { v: 1, folders: vec![], cache_dir: None, ui: serde_json::Value::Null, open_with: Default::default(), photo_gap: gap_hours(), move_to: Default::default(), backup_dir: None, folder_kinds: Default::default(), offered: Default::default() }
+        Settings { v: 1, folders: vec![], cache_dir: None, ui: serde_json::Value::Null, open_with: Default::default(), photo_gap: gap_hours(), move_to: Default::default(), backup_dir: None, folder_kinds: Default::default(), offered: Default::default(), plays: Default::default(), play_next: true }
     }
 }
 
