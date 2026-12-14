@@ -13,6 +13,8 @@ that list is the tag's release note.
 
 **Content:** plain text, 1-3 sentences on what changed for the person using the app (or, for
 `refactor-`, `docs-` and `chore-`, for the person working on it). No frontmatter, no headings.
+File names, commands and anything in `<...>` go in backticks: the note is GitHub Markdown, which
+drops a bare `<name>` as an HTML tag.
 
 ## Credits
 
