@@ -175,7 +175,7 @@ fn served(state: &AppState, path: &str) -> Option<String> {
     let folders = crate::online_folders(state);
     let hit = lock(&LAST).as_ref().filter(|(f, p, _)| *f == folders && p == path).map(|(_, _, r)| r.clone());
     if let Some(real) = hit {
-        return crate::resolved_inside(&folders, Path::new(path), Path::new(&real), store::real, crate::is_link).then_some(real);
+        return crate::guard::resolved_inside(&folders, Path::new(path), Path::new(&real), store::real, crate::guard::is_link).then_some(real);
     }
     let real = checked_file(state, path).ok()?;
     *lock(&LAST) = Some((folders, path.to_string(), real.clone()));

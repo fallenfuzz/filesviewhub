@@ -81,7 +81,8 @@ test('decision records are dated, their slugs unique, and every cited one is the
 // 17 500: the macOS package and its build environment, a third system to ship.
 // 17 600: the code map names the catalog store (lib/store.ts, lib/memory.ts) and its runbook rule.
 // 17 700: the code map names stored.rs, the module that opens StoredData's versioned files.
-const AGENTS_MD_BUDGET = 17_700;
+// 17 800: the code map names guard.rs and launch.rs, the path guard and the open step.
+const AGENTS_MD_BUDGET = 17_800;
 
 test('AGENTS.md stays within its size budget', () => {
   const size = Buffer.byteLength(readFileSync(join(repo, 'AGENTS.md'), 'utf8'));
