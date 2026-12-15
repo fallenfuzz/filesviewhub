@@ -107,7 +107,8 @@
     menu = r.ext
     await tick()
     // A menu near the bottom of the pane would be cut off: the pane scrolls to show it whole.
-    const m = document.querySelector('.menu')
+    // Its own menu, beside its button: the app's context menu is a `.menu` too.
+    const m = opener.parentElement?.querySelector('.menu')
     m?.scrollIntoView({ block: 'nearest' })
     // Focus starts on the current program, else on the first row.
     ;(m?.querySelector<HTMLElement>('[aria-checked="true"]') ?? m?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true })
