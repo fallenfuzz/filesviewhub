@@ -204,7 +204,7 @@ export const S = {
   reads:
     'Only the folders you ticked. For the catalog: names, sizes, dates and whether a file is only in the cloud. For thumbnails: the pictures, the first pages of documents and books, a few frames of each video and the cover stored in audio files. For the cards: how long each video and track is and how many pages a PDF has. In a Photos Section or a folder set to Photos: the date the camera stored in each picture whose name has none, the full picture when you open it in the viewer, the video and audio files you play, a part at a time as the player needs it, and each picture once in full for Review, to compare shots of one moment and find copies, blurred and very dark ones. Folders on a network drive are read over your network, as File Explorer reads them. It never reads a cloud-only file itself, so it never makes one download; when you open one, it asks first and says your cloud app will download it. It never changes or deletes anything in your folders. It moves files in one case only: the photos you mark Not needed in Review, when you press Move. They go into Not needed in the photo folder or a folder you pick, and Undo puts them back. Each move is written down in moves.json in StoredData first.',
   runs:
-    'To make thumbnails it runs the programs in its tools folder, and a second copy of itself to read PDFs, without a window and at low priority. They read only files, never web addresses. Video and audio play in the player of the app, drawn by the window itself: nothing is sent anywhere, and no other program starts. A file the player cannot play, and any other file you open, opens in the program your system has for its type, or the one you picked in Settings, Programs. To list those programs, it asks the system which ones open each type.',
+    'To make thumbnails it runs the programs in its tools folder, and a second copy of itself to read PDFs, without a window and at low priority. They read only files, never web addresses. Video and audio play in the player of the app, drawn by the window itself: nothing is sent anywhere, and no other program starts. A file the player cannot play, and any other file you open, opens in the program your system has for its type, or the one you picked in Settings, Programs; Open with on its menu opens it once in another program, one the system offers for its type or one you pick on this PC. To list those programs, it asks the system which ones open each type.',
   toolMissing: 'Missing: thumbnails that need it are not made',
   licence: (l: string) => `Licence: ${l}`,
   licenceAndSource: 'Licence and source',
@@ -234,6 +234,11 @@ export const S = {
   rethumb: 'Make its thumbnails again',
   // The menus (Menu.svelte) and the title line's Filter, View and More.
   open: 'Open',
+  // Open with (fileMenus.ts): a file in another program once, or its type for good.
+  openWith: 'Open with',
+  findingPrograms: 'Finding programs…',
+  chooseAnotherProgram: 'Choose another program…',
+  alwaysOpenFilesIn: (ext: string) => `Always open .${ext} files in…`,
   showInExplorer: 'Show in File Explorer',
   sectionSettings: 'Section settings…',
   folderSettings: 'Folder settings…',

@@ -43,7 +43,8 @@ mounted somewhere else next time.
 Not there yet on Linux:
 
 - **Settings**, **Programs** has no list of programs. Each file other than video and music
-  opens in the program your system uses for its type.
+  opens in the program your system uses for its type, and **Open with** offers only **Choose
+  another program**, and **FilesViewHub** for video and music.
 
 ### On a Mac
 
@@ -134,6 +135,11 @@ Apple silicon (M1 and later) and `...-macos-x64.dmg` for an Intel Mac. They need
   in the program Windows uses for it, and a message offers to always open that type there; when
   it started by itself, the message only offers the program. On a drive that was unplugged the
   player says so and opens nothing. Nothing is sent anywhere.
+- **Open with**, on the menu of every file (a card that is one file, a photo, a file in a Work,
+  a file not on a card, a photo in the viewer or in Review), opens that file once in another
+  program: the ones Windows offers for its type, the program it opens in now first, or **Choose
+  another program** for any `.exe`. **Always open .pdf files in** goes to **Settings**,
+  **Programs** at that type, to change it for good. A file only in the cloud still asks first.
 - **Settings**, **Programs** lists every type of file in your folders by a plain name and its
   extension, for example "Subtitles (.srt)", and the program it opens in. A type with no program
   says **Not set**. **Change** offers the programs Windows offers for that type, Store apps

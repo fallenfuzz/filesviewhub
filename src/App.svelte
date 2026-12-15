@@ -28,6 +28,7 @@
   import Player, { type Playing } from './lib/Player.svelte'
   import { atEnd, startAt, takesTicks } from './lib/playlist'
   import { PlaceSaver } from './lib/playsave'
+  import { openWithActs } from './lib/openWith'
   import { playback } from './lib/playback'
   import { hideError, hideToast, showError, showToast } from './lib/toast.svelte'
 
@@ -260,20 +261,26 @@
   /** What the player plays, or null (`Player.svelte`). */
   let playing: Playing | null = $state(null)
   let playNext = $state(true)
-  async function openFile(path: string, w?: Work) {
+  async function openFile(path: string, w?: Work, program: string | null = null) {
     hideError()
     if (awayToast(path)) return
     try {
       // A file only in the cloud downloads as it opens, so the person is asked first.
-      let r = await api.open(path)
+      let r = await api.open(path, false, false, program)
       if (r.cloud !== null) {
         if (!await ask(S.downloadSure(path.replace(/^.*[\\/]/, ''), size(r.cloud)), S.downloadOpen)) return
-        r = await api.open(path, true)
+        r = await api.open(path, true, false, program)
       }
       if (r.play) await play(path, w)
       if (w) store.setMarks(await api.setOpened(w.id))
     } catch (e) { showError(e) }
   }
+  /** The Work a file is in, for Recently opened and the player's queue. */
+  const workOfFile = (path: string) => opened?.w ?? catalog.sections.flatMap(s => s.works).find(w => w.items.some(i => i.path === path))
+  /** Settings, Programs opened at one type, from Open with's Always open .ext files in…. */
+  let programsAt = $state<string | null>(null)
+  /** Open with (fileMenus.ts), on every file's menu: once in a program, or its type for good. */
+  const openWith = openWithActs((p, program) => openFile(p, workOfFile(p), program), ext => { programsAt = ext; settingsTab = 'programs' })
   /** Plays a file in the player, with the rest of its Work's lessons or tracks after it. The Work
    * dialog closes, so the catalog and the player are in use while it plays. */
   async function play(path: string, w?: Work) {
@@ -533,7 +540,7 @@
       <div class="go"><button class="btn primary" disabled={![...picks.values()].includes('on')} onclick={firstSave}>{S.saveAndRead}</button></div>
     </div>
   {:else}
-    <Library bind:this={lib} {catalog} {marks} {thumbs} {details} bind:query onopen={openWork} onmark={markWork} onmarkmany={markWorks} onfile={openFile} onclearopened={clearOpened} onreveal={reveal} onkind={sectionSettings}
+    <Library bind:this={lib} {catalog} {marks} {thumbs} {details} bind:query onopen={openWork} onmark={markWork} onmarkmany={markWorks} onfile={openFile} {openWith} onclearopened={clearOpened} onreveal={reveal} onkind={sectionSettings}
       {notes} {shotsLeft} onreview={review} onmove={(p, scope) => (movingAside = { place: p, scope })}
       onfolder={folderSettings} reading={!!reading} onreread={rescan} onrethumb={rethumb} onchoosecover={t => (coverFor = t)} onremovecover={removeCover} onsettings={t => (settingsTab = t)} onforget={forget} onwork={openById} {changes} onagain={reviewAgain}
       onunplace={async w => { try { store.setMarks(await api.forgetPositions(positionIds(w, marks))) } catch (e) { showError(e) } }} />
@@ -568,7 +575,7 @@
   <WorkDialog work={opened.w} section={opened.s} color={COLORS[Math.max(0, catalog.sections.findIndex(s => s.id === opened!.s.id)) % COLORS.length]}
     {thumbs} {details} mark={markOf(marks, opened.w.id)} ticks={ticksOf(opened.w, marks) ?? {}} onmark={mark} ontick={tick}
     {notes} {marks} onreview={() => { if (opened) review([opened.w], opened.w.title) }}
-    onfile={p => openFile(p, opened?.w)} onreveal={reveal} onclose={() => (opened = null)} />
+    onfile={p => openFile(p, opened?.w)} {openWith} onreveal={reveal} onclose={() => (opened = null)} />
 {/if}
 <AskBox />
 <Menu />
@@ -576,7 +583,7 @@
   <MoveAside section={movingAside.place} scope={movingAside.scope} {catalog} {thumbs} onmoved={async () => { await store.loadMarks(); if (movingAside) await rescan(movingAside.place.home, movingAside.place.under) }} onreveal={reveal} onclose={() => (movingAside = null)} />
 {/if}
 {#if settingsTab}
-  <Settings bind:tab={settingsTab} {catalog} bind:marks={() => marks, m => store.setMarks(m)} onchanged={changed} onforget={forget} onrethumb={rethumb} onsection={s => sectionSettings(s)} onclose={() => { settingsTab = null; api.info().then(i => (info = i)) }} />
+  <Settings bind:tab={settingsTab} bind:programsAt {catalog} bind:marks={() => marks, m => store.setMarks(m)} onchanged={changed} onforget={forget} onrethumb={rethumb} onsection={s => sectionSettings(s)} onclose={() => { settingsTab = null; api.info().then(i => (info = i)) }} />
 {/if}
 
 {#if sectionOpen}

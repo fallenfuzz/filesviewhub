@@ -9,6 +9,11 @@ export type MenuItem =
       label: string; run: () => void
       /** A name from Icon.svelte, shown in the icon column. */
       icon?: IconName
+      /** A picture in the icon column instead: a program's icon, as a data URL. */
+      img?: string
+      /** A submenu, asked for as the menu opens and shown beside the item once it comes; `run`
+       * is not called. */
+      sub?: () => Promise<MenuItem[]>
       /** A Split-out Section (`decisions/2026/10/14/a-folder-takes-its-own-kind-or-becomes-a-section.md`): its icon in its colour, with a shortcut arrow. */
       section?: string
       /** Right-aligned and muted: a key, or what the choice is set to now. */

@@ -54,9 +54,9 @@ export const api = {
   forgetPositions: (ids: string[]) => invoke<Marks>('forget_positions', { ids }),
   moveMark: (from: string, to: string) => invoke<Marks>('move_mark', { from, to }),
   forgetMarks: (ids: string[], items: [string, string][]) => invoke<Marks>('forget_marks', { ids, items }),
-  /** Opens a file; a file only in the cloud opens only with `download`, else its size comes back. */
-  /** Opens a file, or says it is only in the cloud (its size) or plays in the app's player; `outside` opens it in its program all the same. */
-  open: (path: string, download = false, outside = false) => invoke<{ cloud: number | null; play: boolean }>('open', { path, download, outside }),
+  /** Opens a file, or says it is only in the cloud (its size) or plays in the app's player; `outside` opens it in its program all the same,
+   * `program` in that program this once (Open with). A file only in the cloud opens only with `download`. */
+  open: (path: string, download = false, outside = false, program: string | null = null) => invoke<{ cloud: number | null; play: boolean }>('open', { path, download, outside, program }),
   /** Why a file the player stopped on for `why` did not play: its drive is away, it is gone, its drive refuses to read it, or it can be read. The log keeps both. */
   mediaState: (path: string, why: string) => invoke<'away' | 'gone' | 'unreadable' | 'outside' | 'cloud' | 'readable'>('media_state', { path, why }),
   mediaHasVideo: (path: string) => invoke<boolean>('media_has_video', { path }),
@@ -79,6 +79,8 @@ export const api = {
   readNetworkLog: () => invoke<string>('read_network_log'),
   logEntries: (which: 'app' | 'network') => invoke<LogEntry[]>('log_entries', { which }),
   programList: () => invoke<ProgramList>('program_list'),
+  /** Open with: the programs for one file's type, one row. */
+  programsFor: (path: string) => invoke<ProgramList>('programs_for', { path }),
   details: () => invoke<Record<string, Detail>>('details'),
   onDetails: (f: (d: Record<string, Detail>) => void) => listen<Record<string, Detail>>('details', e => f(e.payload)),
   exportMarks: () => invoke<BackupFile | null>('export_marks'),

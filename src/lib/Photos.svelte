@@ -10,6 +10,7 @@
   import { choiceOf, isSetAside, stepsAt, type Notes } from './review'
   import { dayKey, isClip, panelWidth, photoThumb, photoThumbId, type Lens } from './photos'
   import { openMenu, type MenuItem } from './menus.svelte'
+  import { photoItems as photoMenuItems, type OpenWithActs } from './fileMenus'
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
   import Viewer from './Viewer.svelte'
@@ -37,7 +38,7 @@
      * names; an event's, with how this place opens it (none where it is open) and whether Enter
      * does too; Review of events. */
     menus: { place: (folder: string[]) => MenuItem[]; event: (w: Work, open?: () => void, enter?: boolean) => MenuItem[]
-      review: (ws: Work[], label: string, only?: (i: Item) => boolean) => MenuItem[] }
+      review: (ws: Work[], label: string, only?: (i: Item) => boolean) => MenuItem[]; openWith: OpenWithActs }
   } = $props()
 
   const M = S.monthsShort, MONTH = S.months
@@ -265,14 +266,10 @@
       { label: S.nextDay, icon: 'chev', hint: S.rightKey, disabled: !next, run: () => stepDay(1) },
       { sep: true }, { label: S.close, icon: 'clear', hint: S.escKey, run: () => onday('') }]
   }
-  /** A photo's menu; `toDay` adds Go to its day where the photo is away from its day. A photo with
-   * a Review choice offers Review again. */
-  function photoItems(w: Work, i: Item, open: () => void, toDay = false): MenuItem[] {
-    return [{ label: S.open, icon: 'launch', hint: S.enterKey, run: open },
-      ...(choiceOf(i, w, marks) ? [{ label: S.reviewAgain, icon: 'review', run: () => onagain(w, i) } as MenuItem] : []),
-      { sep: true }, { label: S.showInExplorer, icon: 'open', disabled: !online, run: () => onreveal(i.path) },
-      ...(toDay && i.at ? [{ label: S.goToDay, icon: 'folder', run: () => openDay(dayKey(i.at!)) } as MenuItem] : [])]
-  }
+  /** A photo's menu (fileMenus.ts); `toDay` adds Go to its day where the photo is away from its day. */
+  const photoItems = (w: Work, i: Item, open: () => void, toDay = false): MenuItem[] =>
+    photoMenuItems({ path: i.path, online, choice: !!choiceOf(i, w, marks), toDay: toDay && !!i.at },
+      { open, again: () => onagain(w, i), reveal: () => onreveal(i.path), goToDay: () => openDay(dayKey(i.at!)), openWith: menus.openWith })
   /** Sets of Similar shots opened in place under their Best one. */
   let open = $state(new Set<string>())
   /** How many photos each event in the panel draws, a chunk at a time. */
@@ -596,7 +593,7 @@
 {/if}
 
 {#if viewing && at >= 0}
-  <Viewer items={viewing.list.map(x => x.i)} bind:at thumbOf={i => { const w = workOf(i); return w ? photoThumb(thumbs, w, i) : undefined }} {onfile} {onreveal} note={noteOf}
+  <Viewer items={viewing.list.map(x => x.i)} bind:at thumbOf={i => { const w = workOf(i); return w ? photoThumb(thumbs, w, i) : undefined }} {onfile} {onreveal} openWith={menus.openWith} {online} note={noteOf}
     again={i => { const w = workOf(i); return w && choiceOf(i, w, marks) ? () => onagain(w, i) : undefined }} />
 {/if}
 

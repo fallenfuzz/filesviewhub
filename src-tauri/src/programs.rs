@@ -7,7 +7,8 @@
 //! Store app `pkg:<package family>/<name>`, which survives app updates and a change of display
 //! language; on macOS the `.app` path. A file opens in it through the shell handler, which
 //! starts Store apps too; an `.exe` the person picked that the system does not offer is started
-//! directly. Programs that run scripts are never offered for a type the app does not start.
+//! directly. A program that runs what it opens is never offered or used for any type, and a
+//! program or script type offers only editors, the programs the system offers for plain text.
 
 use crate::scan::{class_of, Catalog, Class, CAPTIONS};
 use serde::Serialize;
@@ -16,14 +17,37 @@ use std::collections::{BTreeMap, HashMap};
 /// Types Windows or macOS would run rather than show.
 pub const RUNS: [&str; 70] = ["exe", "bat", "cmd", "com", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp", "lnk", "scr", "hta", "pif", "reg", "cpl", "jar", "app", "command", "sh", "py", "pyw", "chm", "msc", "url", "appref-ms", "application", "settingcontent-ms", "library-ms", "search-ms", "iqy", "searchconnector-ms", "rdp", "pyz", "pyzw", "theme", "themepack", "deskthemepack", "appinstaller", "msix", "msixbundle", "appx", "appxbundle", "msu", "wsb", "jnlp", "fileloc", "webloc", "inetloc", "mpkg", "scf", "wsc", "sct", "inf", "psc1", "ps1xml", "xll", "gadget", "diagcab", "terminal", "workflow", "tool", "pkg", "desktop", "appimage", "run"];
 
-/// Programs that run what they open: never offered for a type in `RUNS`, so a click on a
-/// script cannot start it by way of the Change menu.
-const INTERPRETERS: [&str; 25] = ["powershell.exe", "pwsh.exe", "powershell_ise.exe", "wscript.exe", "cscript.exe", "cmd.exe", "mshta.exe", "msiexec.exe", "rundll32.exe", "regedit.exe", "java.exe", "javaw.exe", "bash.exe", "explorer.exe", "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "node.exe", "hh.exe", "mmc.exe", "regsvr32.exe", "wsl.exe", "conhost.exe", "wt.exe"];
+/// Programs that run, install or connect with what they open, by file name without `.exe` or
+/// `.app` (`python3.12` as `python`): never offered or used for a file (`refused`). Windows' own,
+/// then the shells and script runners of macOS and Linux.
+const INTERPRETERS: [&str; 64] = ["powershell", "pwsh", "powershell_ise", "wscript", "cscript", "cmd", "mshta", "msiexec", "rundll32", "regedit", "java", "javaw", "bash", "explorer", "python", "pythonw", "py", "pyw", "node", "hh", "mmc", "regsvr32", "wsl", "conhost", "wt",
+    "mstsc", "wusa", "windowssandbox", "msdt", "control", "javaws", "jp2launcher", "cmstp", "msbuild", "installutil", "regasm", "regsvcs", "forfiles", "pcalua", "deno", "bun",
+    "sh", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "python3", "perl", "ruby", "php", "osascript", "terminal", "iterm", "script editor", "automator", "installer", "x-terminal-emulator", "gnome-terminal", "konsole", "xterm", "env", "open"];
 
-/// Whether `program` may not open files of type `ext`: a program or script type (`RUNS`) is never
-/// opened by a program that runs what it opens. The page offers none; this holds whatever it sends.
+/// Whether `program` may not open files of type `ext`: a program that runs what it opens
+/// (`INTERPRETERS`) opens no file, as a `.txt` given to `python` or `regsvr32` would run too.
+/// File Explorer is the one kept, for a type it shows (a `.zip`), never for a program or script.
+/// A program on a server (`\\server\...`) opens nothing: checking it would connect there.
+/// The page offers none of these; this holds whatever it sends.
 pub fn refused(ext: &str, program: &str) -> bool {
-    RUNS.contains(&ext) && interpreter(program)
+    remote(program) || (interpreter(program) && (RUNS.contains(&ext) || stem(program) != "explorer"))
+}
+
+/// A program id on a server or a device: a path starting with `\\` or `//`.
+fn remote(id: &str) -> bool {
+    let id = id.trim_start();
+    id.starts_with(r"\\") || id.starts_with("//")
+}
+
+/// Whether `program`, picked for one opening of a program or script type, is one of the
+/// system's own handlers for that type that is not an editor (not offered for plain text): it may
+/// run or install the file. Asks the system, so it runs off the main thread.
+pub fn runs_it(ext: &str, program: &str) -> bool {
+    RUNS.contains(&ext) && sys::with(|sys| {
+        let (default, choices) = sys.offered(ext, None);
+        let handler = default.iter().chain(&choices).any(|p| sys::same_program(&p.id, program));
+        handler && !sys.offered("txt", None).1.iter().any(|p| sys::same_program(&p.id, program))
+    })
 }
 
 /// Types the catalog does not list as Works that still open from a click: camera raw photos,
@@ -128,15 +152,19 @@ pub fn types(cat: &Catalog, open_with: &BTreeMap<String, String>) -> Vec<(String
 pub fn list(types: Vec<(String, usize, Option<String>)>, open_with: &BTreeMap<String, String>) -> Programs {
     let mut out = Programs { listed: cfg!(any(windows, target_os = "macos")), ..Default::default() };
     sys::with(|sys| {
+        // A program or script type offers only editors: what the system offers for plain text.
+        // Its own handlers may run or install it (App Installer, msdt, mstsc, wusa).
+        let editors = if types.iter().any(|t| RUNS.contains(&t.0.as_str())) { sys.offered("txt", None).1 } else { vec![] };
         for (ext, files, sample) in types {
             let (default, mut choices) = sys.offered(&ext, sample.as_deref());
             if RUNS.contains(&ext.as_str()) {
-                choices.retain(|p| !interpreter(&p.id));
+                choices.retain(|p| editors.iter().any(|e| sys::same_program(&e.id, &p.id)));
             }
+            choices.retain(|p| !refused(&ext, &p.id));
             let offered = |id: &str| choices.iter().chain(default.iter()).find(|p| sys::same_program(&p.id, id)).cloned();
             let yours = open_with.get(&ext).map(|id| offered(id).unwrap_or_else(|| Program { id: id.clone(), name: name_of(id) }));
             let gone = yours.as_ref().is_some_and(|p| offered(&p.id).is_none() && !startable(&p.id));
-            for p in default.iter().chain(&choices).chain(yours.iter()) {
+            for p in default.iter().chain(&choices).chain(yours.iter()).filter(|p| !remote(&p.id)) {
                 let key = if p.id.is_empty() { &p.name } else { &p.id };
                 if !out.icons.contains_key(key)
                     && let Some(icon) = sys.icon(&p.id, &p.name)
@@ -307,7 +335,7 @@ fn same(a: &str, b: &str) -> bool {
 /// program file) on macOS. A relative name is never one: Windows would look for it in PATH.
 fn startable(id: &str) -> bool {
     let p = std::path::Path::new(id);
-    if !p.is_absolute() {
+    if !p.is_absolute() || remote(id) {
         return false;
     }
     if cfg!(windows) {
@@ -322,8 +350,16 @@ fn startable(id: &str) -> bool {
 
 /// A program that runs what it opens (`INTERPRETERS`).
 fn interpreter(id: &str) -> bool {
-    let file = id.rsplit(['\\', '/']).next().unwrap_or(id).to_lowercase();
-    INTERPRETERS.contains(&file.as_str())
+    let s = stem(id);
+    // A versioned runner (python3.12, perl5.36) is the runner.
+    let bare = s.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    INTERPRETERS.contains(&s.as_str()) || INTERPRETERS.contains(&bare)
+}
+
+/// A program's file name in lower case without `.exe` or `.app`.
+fn stem(id: &str) -> String {
+    let file = id.trim_end_matches(['/', '\\']).rsplit(['\\', '/']).next().unwrap_or(id).to_lowercase();
+    file.strip_suffix(".exe").or_else(|| file.strip_suffix(".app")).unwrap_or(&file).to_string()
 }
 
 /// A program's name from its id: the file name without `.exe` or `.app`, or the id itself.
@@ -891,6 +927,13 @@ mod tests {
         assert!(interpreter("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
         assert!(interpreter("C:\\Windows\\System32\\WScript.exe"));
         assert!(!interpreter("C:\\Program Files\\Notepad++\\notepad++.exe"));
+        assert!(interpreter("/bin/bash") && interpreter("/usr/bin/python3") && interpreter("/System/Applications/Utilities/Terminal.app/"));
+        assert!(refused("sh", "/bin/bash") && refused("command", "/Applications/iTerm.app"));
+        assert!(refused("txt", r"C:\Python312\python.exe") && refused("txt", "/usr/bin/python3.12"), "a runner opens no plain file either");
+        assert!(refused("rdp", r"C:\Windows\System32\mstsc.exe") && refused("pdf", r"\\host\share\x.exe") && refused("pdf", "//host/share/x"));
+        assert!(!refused("zip", r"C:\Windows\explorer.exe") && refused("lnk", r"C:\Windows\explorer.exe"), "File Explorer shows a .zip");
+        assert!(!startable(r"\\host\share\x.exe"), "never touched");
+        assert!(!interpreter("/usr/bin/gedit") && !interpreter("/Applications/TextEdit.app"));
     }
 
     #[test]
@@ -898,7 +941,7 @@ mod tests {
         assert!(refused("ps1", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
         assert!(refused("js", "C:\\Windows\\System32\\WScript.exe"));
         assert!(!refused("js", "C:\\Program Files\\Notepad++\\notepad++.exe"), "an editor for .js is fine");
-        assert!(!refused("txt", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), "not a script type");
+        assert!(refused("txt", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), "PowerShell 5.1 reads a file name as a command");
         assert!(refused("py", "C:\\Python314\\python.exe"));
         assert!(refused("exe", "C:\\Windows\\explorer.exe"));
         assert!(RUNS.contains(&"chm") && RUNS.contains(&"url") && RUNS.contains(&"desktop") && RUNS.contains(&"appimage"));

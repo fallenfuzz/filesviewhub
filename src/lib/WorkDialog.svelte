@@ -15,15 +15,23 @@
   import Viewer from './Viewer.svelte'
   import Icon from './Icon.svelte'
   import { isClip } from './photos'
+  import { fileItems, type OpenWithActs } from './fileMenus'
+  import { openMenu } from './menus.svelte'
 
-  let { work, section, color, mark, ticks, thumbs, details, notes, marks, onmark, ontick, onclose, onfile, onreveal, onreview }: {
+  let { work, section, color, mark, ticks, thumbs, details, notes, marks, onmark, ontick, onclose, onfile, onreveal, onreview, openWith }: {
     work: Work; section: Section; color: string; mark?: Mark; ticks: Record<string, number>
     thumbs: Record<string, Thumb>; details: Record<string, Detail>
     onmark: (m: 'next' | 'done' | null) => void; ontick: (keys: string[], on: boolean) => void; onclose: () => void
     onfile: (path: string) => void; onreveal: (path: string) => void
+    /** Open with, on each file's own menu (fileMenus.ts). */
+    openWith: OpenWithActs
     /** Review in a Photos event (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`). */
     notes: Notes; marks: Marks; onreview: () => void
   } = $props()
+
+  /** A file's own menu: Open, Open with, Show in File Explorer. */
+  const fileMenu = (e: MouseEvent, path: string) =>
+    openMenu(e, fileItems(path, section.online, { open: () => onfile(path), reveal: () => onreveal(path), openWith }), path.replace(/^.*[\\/]/, ''))
 
   let dialog: HTMLDialogElement
   /** A press and its release both on the backdrop close the dialog; a drag that selects text
@@ -158,7 +166,7 @@
             <div class="mini" class:done={keyOf(i) in ticks} class:aside={work.event && isSetAside(i, work, marks)}>
               {#if tag}<span class="ptag" class:best={tag === S.bestOne}>{tag}</span>{/if}
               {#if !work.event}{@render tick(i)}{/if}
-              <button class="hit" onclick={() => work.event && !isClip(i) ? (viewing = work.items.findIndex(x => x.path === i.path)) : onfile(i.path)} title={i.name}>
+              <button class="hit" onclick={() => work.event && !isClip(i) ? (viewing = work.items.findIndex(x => x.path === i.path)) : onfile(i.path)} oncontextmenu={e => fileMenu(e, i.path)} title={i.name}>
                 <Tile thumb={thumbs[thumbId(i)]} {color} title={i.title} tall={true} meta={i.ext.toUpperCase()} cloud={i.cloud} />
                 <span class="t" dir="auto">{glued(i.title)}</span>
               </button>
@@ -170,13 +178,13 @@
           {#each g.lessons as l (l.i.path)}
             <li class="lesson" class:done={keyOf(l.i) in ticks}>
               {#if all.length > 1}{@render tick(l.i)}{/if}
-              <button class="open" onclick={() => onfile(l.i.path)} title={l.i.name}>
+              <button class="open" onclick={() => onfile(l.i.path)} oncontextmenu={e => fileMenu(e, l.i.path)} title={l.i.name}>
                 <span class="no">{l.no}</span><span dir="auto">{glued(l.i.title)}</span>
                 <span class="dur">{l.i.cloud ? '☁' : details[l.i.path]?.s ? clock(details[l.i.path].s!) : l.i.ext.toUpperCase()}</span>
               </button>
-              {#each l.cc as c (c.path)}<button class="cc" onclick={() => onfile(c.path)} title={S.captions}>{c.lang || 'CC'}</button>{/each}
+              {#each l.cc as c (c.path)}<button class="cc" onclick={() => onfile(c.path)} oncontextmenu={e => fileMenu(e, c.path)} title={S.captions}>{c.lang || 'CC'}</button>{/each}
               {#if l.files.length}
-                <ul class="files">{#each l.files as f (f.path)}<li><button class="link" dir="auto" onclick={() => onfile(f.path)}>{f.name}</button></li>{/each}</ul>
+                <ul class="files">{#each l.files as f (f.path)}<li><button class="link" dir="auto" onclick={() => onfile(f.path)} oncontextmenu={e => fileMenu(e, f.path)}>{f.name}</button></li>{/each}</ul>
               {/if}
             </li>
           {/each}
@@ -185,7 +193,7 @@
       {#if g.files.length}
         <ul class="files own">
           {#each g.files as f (f.path)}
-            <li><button class="link" dir="auto" onclick={() => onfile(f.path)}>{f.name}</button> <span class="muted">({f.ext.toUpperCase()}{details[f.path]?.p ? `, ${details[f.path].p} pages` : ''}, {size(f.size)})</span></li>
+            <li><button class="link" dir="auto" onclick={() => onfile(f.path)} oncontextmenu={e => fileMenu(e, f.path)}>{f.name}</button> <span class="muted">({f.ext.toUpperCase()}{details[f.path]?.p ? `, ${details[f.path].p} pages` : ''}, {size(f.size)})</span></li>
           {/each}
         </ul>
       {/if}
@@ -193,18 +201,18 @@
     {#if code.length}
       <details class="code">
         <summary>{S.codeFiles(code.length)}</summary>
-        <ul class="files">{#each code as f (f.path)}<li><button class="link" dir="auto" onclick={() => onfile(f.path)}>{f.rel}</button></li>{/each}</ul>
+        <ul class="files">{#each code as f (f.path)}<li><button class="link" dir="auto" onclick={() => onfile(f.path)} oncontextmenu={e => fileMenu(e, f.path)}>{f.rel}</button></li>{/each}</ul>
       </details>
     {/if}
     {#if unlisted.length}
       <h3>{S.unlistedHere(unlisted.length)}</h3>
       <ul class="files">
-        {#each unlisted as u (u.path)}<li><button class="link" dir="auto" onclick={() => onfile(u.path)}>{u.name}</button> <span class="tag">{S.reason[u.reason]}</span> <span class="muted">{size(u.size)}</span></li>{/each}
+        {#each unlisted as u (u.path)}<li><button class="link" dir="auto" onclick={() => onfile(u.path)} oncontextmenu={e => fileMenu(e, u.path)}>{u.name}</button> <span class="tag">{S.reason[u.reason]}</span> <span class="muted">{size(u.size)}</span></li>{/each}
       </ul>
     {/if}
     <p class="muted foot">{S.opensWith}</p>
   </div>
-  {#if viewing >= 0}<Viewer items={work.items} bind:at={viewing} thumbOf={i => thumbs[thumbId(i)]} {onfile} {onreveal} />{/if}
+  {#if viewing >= 0}<Viewer items={work.items} bind:at={viewing} thumbOf={i => thumbs[thumbId(i)]} {onfile} {onreveal} {openWith} online={section.online} />{/if}
 </dialog>
 
 <style>

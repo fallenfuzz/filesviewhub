@@ -43,7 +43,8 @@ pub fn decide(s: &Settings, path: &str, ask: &Ask, cloud: impl Fn(&str) -> Optio
     let inside = match picked {
         Some(programs::INSIDE) if media => true,
         Some(programs::INSIDE) => return Err(format!("A .{ext} file does not play in FilesViewHub.")),
-        Some(p) if programs::refused(&ext, p) => return Err(format!("A .{ext} file is a program or script, so it is not opened by a program that runs it.")),
+        Some(p) if programs::refused(&ext, p) && programs::RUNS.contains(&ext.as_str()) => return Err(format!("A .{ext} file is a program or script, so it is not opened by a program that runs it.")),
+        Some(p) if programs::refused(&ext, p) => return Err("That program runs what it opens, or is on another computer, so it opens no file here.".into()),
         Some(_) => false,
         None => !ask.outside && programs::plays_inside(s, &ext),
     };
@@ -209,7 +210,9 @@ mod tests {
         let mut set = Settings::default();
         set.open_with.insert("cmd".into(), r"C:\Windows\System32\cmd.exe".into());
         assert_eq!(decide(&set, r"E:\Books\run.cmd", &Ask::default(), local), Ok(Launch::Reveal), "nor when stored for the type");
-        assert_eq!(decide(&s, r"E:\Books\a.txt", &once(r"C:\Windows\System32\cmd.exe"), local), Ok(Launch::Open(Some(r"C:\Windows\System32\cmd.exe".into()))), "a plain type may");
+        assert!(decide(&s, r"E:\Books\a.txt", &once(r"C:\Windows\System32\cmd.exe"), local).is_err(), "nor a plain file, which it would run too");
+        assert!(decide(&s, r"E:\Books\a.rdp", &once(r"C:\Windows\System32\mstsc.exe"), local).is_err(), "a program that connects with what it opens");
+        assert!(decide(&s, r"E:\Books\a.pdf", &once(r"\\host\share\x.exe"), local).is_err(), "a program on a server");
     }
 
     #[test]

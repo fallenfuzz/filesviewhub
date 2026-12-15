@@ -8,10 +8,11 @@
   import { api, thumbSrc } from './api'
   import { keyOf as tickKey, size, type Catalog, type Item, type Marks, type MoveScope, type PhotoPlace, type Thumb, type Work } from './model'
   import { asideIn, canGoOn, choiceOf, choosable, isSetAside, keptIn, photoKey, placeOf, sharpRanks, stepsAt, waiting, workOf, type Elsewhere, type Notes, type Step } from './review'
-  import { openMenu } from './menus.svelte'
+  import { openMenu, type MenuItem } from './menus.svelte'
+  import { openWithItem, type OpenWithActs } from './fileMenus'
   import { S } from './strings'
 
-  let { works, label, catalog, notes, marks = $bindable(), thumbs, onclose, onmove, onagain, only, start, chrome }: {
+  let { works, label, catalog, notes, marks = $bindable(), thumbs, onclose, onmove, onagain, only, start, chrome, openWith }: {
     works: Work[]; label: string; catalog: Catalog; notes: Notes; marks: Marks; thumbs: Record<string, Thumb>
     /** Review is done; `esc` when by the Esc key. */
     onclose: (how?: 'esc') => void
@@ -22,6 +23,8 @@
     onmove: (s: PhotoPlace, scope?: MoveScope, resume?: boolean) => void
     /** Forgets a photo's Review choice, so it waits for Review again. */
     onagain: (w: Work, i: Item) => void
+    /** Open with, on each photo's menu (fileMenus.ts). */
+    openWith?: OpenWithActs
     /** Photos only or Clips only: Review goes through files of that kind. */
     only?: (i: Item) => boolean
     /** The Photo Review was opened from: Review opens at its set. */
@@ -317,7 +320,11 @@
     {#if chrome}{@render chrome()}{:else}<button class="btn" onclick={() => onclose()} aria-label={S.close}>×</button>{/if}
   </div>
   {#if step}
-    {@const menu = (e: MouseEvent, i: Item) => { const w = workOf(step!, i); if (choiceOf(i, w, marks)) openMenu(e, [{ label: S.reviewAgain, icon: 'review', run: () => onagain(w, i) }], i.name) }}
+    {@const menu = (e: MouseEvent, i: Item) => {
+      const w = workOf(step!, i)
+      const items: MenuItem[] = [...(openWith ? [openWithItem(i.path, true, openWith)] : []), ...(choiceOf(i, w, marks) ? [{ label: S.reviewAgain, icon: 'review', run: () => onagain(w, i) } as MenuItem] : [])]
+      if (items.length) openMenu(e, items, i.name)
+    }}
     {#if big == null}
       <div class="cmp" class:tight={fit.w < 190} bind:this={grid} bind:clientWidth={gw} bind:clientHeight={gh} style="--cols:{fit.cols};--cap:{fit.cap}px">
         {#each step.items as i, k (i.path)}

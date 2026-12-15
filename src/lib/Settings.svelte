@@ -18,8 +18,10 @@
   import Icon from './Icon.svelte'
   import { ask } from './ask.svelte'
 
-  let { tab = $bindable(), catalog, marks = $bindable(), onchanged, onrethumb, onforget, onsection, onclose }: {
+  let { tab = $bindable(), programsAt = $bindable(null), catalog, marks = $bindable(), onchanged, onrethumb, onforget, onsection, onclose }: {
     tab: Tab; catalog: Catalog; marks: Marks; onforget: (s: Section) => Promise<void>
+    /** Programs opens at this type (Open with's Always open .ext files in…). */
+    programsAt?: string | null
     /** Opens a Section's settings. */
     onsection: (s: Section) => void
     onchanged: (rescan: boolean) => void; onrethumb: (ids: string[]) => Promise<void>; onclose: () => void
@@ -281,7 +283,7 @@
           <label><input type="checkbox" checked={playNext} onchange={e => { const on = e.currentTarget.checked; run(async () => { playNext = (await api.setPlayNext(on)).play_next; playback.setNext(playNext) }) }} />
             <span>{S.playNext}<small class="muted">{S.playNextWhat}</small></span></label>
         </fieldset>
-        <ProgramsView onerror={e => (error = e)} onsaved={saved} />
+        <ProgramsView bind:at={programsAt} onerror={e => (error = e)} onsaved={saved} />
       {:else if tab === 'storage'}
         <h3 tabindex="-1" bind:this={heading}>{S.tabStorage}</h3>
         <p class="muted">{S.storageWhat}</p>

@@ -27,7 +27,7 @@
   import type { Changes } from './changes'
   import { hideError, showError, showToast } from './toast.svelte'
   import { api } from './api'
-  import { COLORS, folderCoverId, doneWord, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size } from './model'
+  import { COLORS, folderCoverId, doneWord, firstFile, hasDialog, isBook, eventPlace, glued, keyIn, natural, relIn, place, shownOf, size } from './model'
   import { anyOpened, inProgressAt, markOf, openedAt as openedAtOf, positionsOf, ticksOf } from './progress'
   import { KINDS, S } from './strings'
   import { saveUi, setViews, ui } from './ui.svelte'
@@ -43,19 +43,22 @@
   import { asideIn, reviewState, type Notes } from './review'
   import { authorsIn, type Authors } from './byline'
   import { closeMenu, menuOpen, openMenu, type MenuItem } from './menus.svelte'
+  import { cardItems as cardMenuItems, fileItems, type OpenWithActs } from './fileMenus'
   import { diskOf as diskRel, folderKinds, homeOf, kindAt, othersOf, offerable, ownEvent, photoFolderOf, relsOf, viewFrom } from './folders.svelte'
   import { sectionOf } from './orphans'
   import { partsOf, shownIdOf } from './inside'
   import { cardsIn, homeCounts, homeList, newestOf, passes as passesOf, shownCards, shownSections, type Card as Shown, type Filters } from './cards'
   import { Tree, type Sub } from './tree'
 
-  let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, changes, onagain, onunplace }: {
+  let { catalog, marks, thumbs, details, notes, shotsLeft, onreview, query = $bindable(), reading, onopen, onmark, onmarkmany, onfile, openWith, onclearopened, onreveal, onkind, onfolder, onreread, onrethumb, onchoosecover, onremovecover, onsettings, onforget, onwork, onmove, changes, onagain, onunplace }: {
     catalog: Catalog; marks: Marks; thumbs: Record<string, Thumb>; details: Record<string, Detail>; query: string; reading: boolean
     onopen: (w: Work, s: Section) => void; onmark: (w: Work, m: 'next' | 'done' | null) => void
     /** One Mark on several cards, with one Undo. */
     onmarkmany: (ws: Work[], m: 'next' | 'done' | null) => void
     /** Opens a file; `w`, the Work it is in, goes first on Recently opened. */
     onfile: (path: string, w?: Work) => void
+    /** Open with, on every file's menu (fileMenus.ts). */
+    openWith: OpenWithActs
     /** Empties Recently opened, once the person agrees. */
     onclearopened: () => void
     onreveal: (path: string, open?: boolean) => void; onkind: (s: Section) => void
@@ -1022,25 +1025,20 @@
     const both = only && kind ? (i: Item) => only(i) && kind(i) : only ?? kind
     return n ? [{ label: S.reviewN(n, lens.k), icon: 'review', run: () => onreview(ws.filter(w => lens.toReview([w], only)), label, both) }] : []
   }
-  /** A card's menu. In Photos (`inPhotos`) an event is in its place: Open is how that place opens
-   * it, none where it is open already, `enter` says Enter opens it there too, and there is no Go to its folder. */
+  /** A card's menu (fileMenus.ts). In Photos (`inPhotos`) an event is in its place: Open is how
+   * that place opens it, none where it is open already, `enter` says Enter opens it there too. A
+   * Work that opens one file has Open with for it. */
   function cardItems(w: Work, s: Section, inPhotos?: { open?: () => void; enter?: boolean }): MenuItem[] {
-    const m = markOf(marks, w.id)?.m
-    const shownHere = !!inPhotos || (view.t === 'section' && view.id === s.id && !view.all && folder.join('/') === w.folder.join('/'))
-    const open = inPhotos ? inPhotos.open : () => onopen(w, s)
-    return [
-      ...(open ? [{ label: S.open, icon: 'launch', hint: !inPhotos || inPhotos.enter ? S.enterKey : undefined, run: open } as MenuItem] : []),
-      // Events in Photos take no Mark (`decisions/2026/10/04/photos-take-no-marks-review-is-the-progress.md`); they offer Review instead.
-      ...(w.event ? reviewItems([w], w.title) : [{ sep: true }, { label: S.next, icon: 'star', checked: m === 'next', run: () => mark(w, m === 'next' ? null : 'next') },
-        { label: doneWord(w), icon: 'done', checked: m === 'done', run: () => mark(w, m === 'done' ? null : 'done') },
-        ...(m ? [{ label: S.clearMark, icon: 'clear', run: () => mark(w, null) }] : []),
-        ...(Object.keys(positionsOf(w, marks)).length ? [{ label: S.removeFromProgress, icon: 'clear', run: () => onunplace(w) }] : [])] as MenuItem[]),
-      { sep: true },
-      { label: S.showInExplorer, icon: 'open', disabled: !s.online, run: () => onreveal(shownOf(w)) },
-      ...(shownHere ? [] : [{ label: S.goToFolder, icon: 'folder', run: () => openFolder(s, w.folder) } as MenuItem]),
-      { label: S.rethumbOne, icon: 'image', disabled: !s.online, run: () => onrethumb([w.id, ...w.copies ?? []]) },
-      { label: S.chooseCover, icon: 'image', run: () => onchoosecover(coverOfWork(w)) },
-    ]
+    const shownHere = view.t === 'section' && view.id === s.id && !view.all && folder.join('/') === w.folder.join('/')
+    return cardMenuItems({ w, online: s.online, mark: markOf(marks, w.id)?.m, doneWord: doneWord(w), placed: Object.keys(positionsOf(w, marks)).length > 0,
+      shownHere, file: hasDialog(w) ? undefined : firstFile(w)?.path, review: w.event ? reviewItems([w], w.title) : [], inPhotos },
+    { open: () => onopen(w, s), mark: m => mark(w, m), unplace: () => onunplace(w), reveal: () => onreveal(shownOf(w)), goToFolder: () => openFolder(s, w.folder),
+      rethumb: () => onrethumb([w.id, ...w.copies ?? []]), chooseCover: () => onchoosecover(coverOfWork(w)), openWith })
+  }
+  /** A file's own menu: an unlisted file, or a card's other file. */
+  function fileMenu(e: MouseEvent, path: string, s: Section, w?: Work) {
+    e.stopPropagation()
+    openMenu(e, fileItems(path, s.online, { open: () => onfile(path, w), reveal: () => onreveal(path), openWith }), path.replace(/^.*[\\/]/, ''))
   }
   /** The page's own menu: its Section or folder, or on the lists, reading every folder again. */
   const pageItems = (): MenuItem[] => inFolder && section ? placeItems(section, folder, true)
@@ -1346,7 +1344,7 @@
       <div class="cell" role="presentation" style:--ratio={book && !tall ? '3/4' : null} oncontextmenu={e => cardMenu(e, w, s)} onclickcapture={e => pick(e, w, s)} onmousedown={e => { if (e.shiftKey) e.preventDefault() }} onkeydown={e => pickKey(e, w, s)}>
       <Card work={w} known={kind === 'Books' ? authorsOf(s) : book ? authorsOf(s, false) : null} color={color(s)} section={s.name} mark={markOf(marks, w.id)} review={w.event ? reviewState([w], notes, marks) : null} selected={sel.size > 0 && sel.has(wkey(w, s))} ticks={ticksOf(w, marks)} thumb={th} {details} tall={tall || book}
         compact={ui.size === 'compact'} path={!inFolder || everyBelow} from={inFolder ? shownSteps(w) : 0} band={!inFolder}
-        onopen={() => onopen(w, s)} ondialog={() => onwork(w.id)} onmark={m => mark(w, m)} onfile={p => onfile(p, w)} ongo={f => openFolder(s, f)} onchoosecover={() => onchoosecover(coverOfWork(w))} {onremovecover} onreveal={() => onreveal(shownOf(w))} />
+        onopen={() => onopen(w, s)} ondialog={() => onwork(w.id)} onmark={m => mark(w, m)} onfile={p => onfile(p, w)} onfilemenu={(e, p) => fileMenu(e, p, s, w)} ongo={f => openFolder(s, f)} onchoosecover={() => onchoosecover(coverOfWork(w))} {onremovecover} onreveal={() => onreveal(shownOf(w))} />
       </div>
     {/snippet}
     {#if photosView && section}
@@ -1354,7 +1352,7 @@
       {@const root = photoRoot ?? []}
       <Photos works={photoWorks} folder={pfolder} day={photoDay} color={color(section)} {thumbs} {details} {lens} {notes} {marks}
         onopen={(f, d, r) => openFolder(section, [...root, ...f], d, r)} onday={setDay} {onreview} {onfile} {onreveal} {onagain} onwant={ids => (photoWant = ids)}
-        online={section.online} menus={{ place: f => placeItems(section!, [...root, ...f]), event: (w, open, enter) => cardItems(w, section!, { open, enter }), review: reviewItems }} />
+        online={section.online} menus={{ place: f => placeItems(section!, [...root, ...f]), event: (w, open, enter) => cardItems(w, section!, { open, enter }), review: reviewItems, openWith }} />
     {:else if folderTiles && tiles.length && section}
       <div class={ui.size === 'compact' ? 'rows' : 'grid'} class:tall>
         {#each tiles as t (t.name)}
@@ -1491,7 +1489,7 @@
 
     {#snippet fileRow(u: Unlisted, s: Section, tag: boolean)}
       <li>
-        <button class="link" dir="auto" onclick={() => onfile(u.path)} title={u.path}>{u.name}</button>
+        <button class="link" dir="auto" onclick={() => onfile(u.path)} oncontextmenu={e => fileMenu(e, u.path, s)} title={u.path}>{u.name}</button>
         {#if tag}<span class="tag {u.reason}">{S.reason[u.reason]}</span>{/if}
         <span class="muted">{size(u.size)}</span>
         {#if u.work && workTitle(u.work)}<button class="in" dir="auto" onclick={() => onwork(u.work!)}>{S.inWork(workTitle(u.work))}</button>{/if}
@@ -1513,7 +1511,7 @@
                     <span class="why">{S.reasonWhat[r]}</span></th></tr>
                   {#each group as { u, s } (u.path)}
                     <tr>
-                      <td><button class="link" dir="auto" onclick={() => onfile(u.path)} title={u.path}>{u.name}</button>
+                      <td><button class="link" dir="auto" onclick={() => onfile(u.path)} oncontextmenu={e => fileMenu(e, u.path, s)} title={u.path}>{u.name}</button>
                         {#if u.work && workTitle(u.work)}<button class="in" dir="auto" onclick={() => onwork(u.work!)}>{S.inWork(workTitle(u.work))}</button>{/if}</td>
                       <td class="num">{size(u.size)}</td>
                       <!-- A Photos folder shows as years and months, not as a folder of its own: its name is only text. -->

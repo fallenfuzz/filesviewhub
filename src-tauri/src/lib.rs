@@ -1226,7 +1226,7 @@ fn set_open_with(state: State<AppState>, ext: String, program: Option<String>) -
     let mut s = state.keeper.settings();
     let ext = ext.trim().trim_start_matches('.').to_lowercase();
     if program.as_deref().is_some_and(|p| programs::refused(&ext, p)) {
-        return Err(format!("A .{ext} file is a program or script, so it is not opened by a program that runs it."));
+        return Err(if programs::RUNS.contains(&ext.as_str()) { format!("A .{ext} file is a program or script, so it is not opened by a program that runs it.") } else { "That program runs what it opens, or is on another computer, so it opens no file here.".into() });
     }
     if !ext.is_empty() {
         programs::choose(&mut s, &ext, program.as_deref());
@@ -1290,6 +1290,14 @@ struct Opened {
 async fn open(app: AppHandle, state: State<'_, AppState>, path: String, program: Option<String>, download: Option<bool>, outside: Option<bool>) -> Result<Opened, String> {
     let path_given = path.clone();
     let path = launch::plain_unc(checked_file(&state, &path)?);
+    // A program or script opens once only in an editor, never in a handler of its type that runs
+    // or installs it (`programs::runs_it`); the list Open with shows offers none.
+    if let Some(p) = program.clone().filter(|_| programs::RUNS.contains(&launch::type_of(&path).as_str())) {
+        let ext = launch::type_of(&path);
+        if tauri::async_runtime::spawn_blocking(move || programs::runs_it(&ext, &p)).await.map_err(err)? {
+            return Err(format!("A .{} file is a program or script, so it opens only in an editor, not in a program that runs or installs it.", launch::type_of(&path)));
+        }
+    }
     let ask = launch::Ask { program: program.as_deref(), download: download == Some(true), outside: outside == Some(true) };
     let step = launch::decide(&state.keeper.settings(), &path, &ask, launch::cloud_size)?;
     match step {
@@ -1314,6 +1322,18 @@ async fn program_list(state: State<'_, AppState>) -> Result<programs::Programs, 
     let settings = state.keeper.settings().clone();
     let types = state.keeper.with_catalog(|c, _| programs::types(c, &settings.open_with));
     tauri::async_runtime::spawn_blocking(move || programs::with_player(programs::list(types, &settings.open_with), &settings)).await.map_err(err)
+}
+
+/// Open with: the programs for one file's type, as Settings, Programs lists each type, with the
+/// one it opens in now, default first, and the app's player for a Video or Audio type. The
+/// file is the sample macOS asks by, unless it is only in the cloud, which asking could fetch.
+#[tauri::command]
+async fn programs_for(state: State<'_, AppState>, path: String) -> Result<programs::Programs, String> {
+    let settings = state.keeper.settings().clone();
+    let real = checked_file(&state, &path)?;
+    let ext = launch::type_of(&real);
+    let sample = (!scan::now_cloud(&real)).then_some(real);
+    tauri::async_runtime::spawn_blocking(move || programs::with_player(programs::list(vec![(ext, 1, sample)], &settings.open_with), &settings)).await.map_err(err)
 }
 
 
@@ -1854,7 +1874,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             drives, folders, settings, picked, set_folders, catalog, catalog_part, catalog_unlisted, scan, drives_away, forget_folder, set_section, rename_section, preview_kind, preview_folder, set_folder, split_folder, put_back, suggest_kinds, set_offered, stop_preview, marks, set_mark, put_marks, set_ticks, set_position, end_item, forget_positions, move_mark, forget_marks, open, reveal, info,
-            pick_folder, set_cache_dir, set_aside, bring_pick, bring_data, brought_from, read_log, set_ui, thumbs, details, export_marks, import_marks, clear_marks, set_opened, clear_opened, set_open_with, pick_program, want_thumbs, rebuild_thumbs, cover_words, find_covers, cover_round, cover_preview, use_web_cover, pick_cover_file, read_cover, keep_cover, has_cover, remove_cover, restore_cover, read_network_log, log_entries, program_list,
+            pick_folder, set_cache_dir, set_aside, bring_pick, bring_data, brought_from, read_log, set_ui, thumbs, details, export_marks, import_marks, clear_marks, set_opened, clear_opened, set_open_with, pick_program, want_thumbs, rebuild_thumbs, cover_words, find_covers, cover_round, cover_preview, use_web_cover, pick_cover_file, read_cover, keep_cover, has_cover, remove_cover, restore_cover, read_network_log, log_entries, program_list, programs_for,
             notices, open_web, photo_sort, set_review, forget_review, restore_review, save_move_script, set_photo_gap, move_plan, set_move_to, move_set_aside, undo_move, last_move, open_review, review_request, media::media_state, media::media_program, media::media_has_video, media::set_play_next
         ])
         .build(tauri::generate_context!())

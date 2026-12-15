@@ -82,7 +82,7 @@ Linux ships as an AppImage.
   views in `lib/folders.ts` (store: `lib/folders.svelte.ts`); Show inside in `lib/inside.ts`; where each folder shown is on disk in `lib/rels.ts`; the open Section's
   folders with their Works and files in `lib/tree.ts` (one pass per Section); the catalog's parts made whole in `lib/packed.ts`; the Marks' shape and Work
   progress in `lib/progress.ts`; their made-up samples in
-  `lib/Sample.svelte`; menu items built in `lib/Library.svelte` (Photos' years, months and Events
+  `lib/Sample.svelte`; card and file menu items in `lib/fileMenus.ts`, the rest in `lib/Library.svelte` (Photos' years, months and Events
   too, handed to `lib/Photos.svelte`); Review is `lib/Review.svelte`, in its own window
   `lib/ReviewWindow.svelte` (`decisions/2026/10/27/review-has-its-own-window.md`); Choose a cover…
   is `lib/CoverPicker.svelte`; the player `lib/Player.svelte`, `lib/play*.ts`; Settings, Help renders `README.md` through `vite.config.ts`;

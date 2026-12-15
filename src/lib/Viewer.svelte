@@ -11,11 +11,17 @@
   import { showError } from './toast.svelte'
   import { glued, type Item, type Thumb } from './model'
   import { isClip } from './photos'
+  import { fileItems, type OpenWithActs } from './fileMenus'
+  import { menu, openMenu } from './menus.svelte'
   import { S } from './strings'
 
-  let { items, at = $bindable(), thumbOf, onfile, onreveal, note, again }: {
+  let { items, at = $bindable(), thumbOf, onfile, onreveal, openWith, online = true, note, again }: {
     items: Item[]; at: number; thumbOf: (i: Item) => Thumb | undefined
     onfile: (path: string) => void; onreveal: (path: string) => void
+    /** Open with, on the photo's own menu (fileMenus.ts). */
+    openWith?: OpenWithActs
+    /** Its drive is connected: Open with and Show in File Explorer read it. */
+    online?: boolean
     /** A line about the Photo: when it was taken, and what Review says of it. */
     /** When it was taken, and what Review says of it. */
     note?: (i: Item) => { when: string; what: string }
@@ -48,6 +54,9 @@
 
   const go = (d: number) => { at = (at + d + items.length) % items.length }
   function keys(e: KeyboardEvent) {
+    // The keys of a menu open over the viewer are the menu's: Menu.svelte runs first, closes the
+    // menu and marks each key it took with preventDefault.
+    if (menu.open || e.defaultPrevented) return
     // A held Enter acts once, so no program opens again on each repeat.
     if (e.key === 'Enter' && e.repeat) { e.preventDefault(); e.stopPropagation(); return }
     // Enter plays a clip unless another button has focus.
@@ -66,7 +75,8 @@
 <svelte:window onkeydowncapture={keys} />
 
 <div class="viewer" role="dialog" aria-modal="true" aria-label={S.viewerLabel(it.title, at + 1, items.length)}>
-  <div class="stage">
+  <!-- The photo's own menu: Open, Open with, Show in File Explorer. -->
+  <div class="stage" role="presentation" oncontextmenu={e => { if (!openWith) return; const p = it.path; openMenu(e, fileItems(p, online, { open: () => onfile(p), reveal: () => onreveal(p), openWith }), it.name) }}>
     {#if drawn}
       {#if thumb && loaded !== it.path}<img class="ph" src={thumbSrc(thumb.key)} alt="" />{/if}
       <img src={convertFileSrc(it.path, 'photo')} alt={it.title} onload={() => (loaded = it.path)} class:hide={loaded !== it.path} />

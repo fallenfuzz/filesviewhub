@@ -7,7 +7,11 @@
   import { S } from './strings'
   import { saveUi, ui } from './ui.svelte'
 
-  let { onerror, onsaved }: { onerror: (e: string) => void; onsaved: () => void } = $props()
+  let { at = $bindable(null), onerror, onsaved }: {
+    /** A type to open at, from Open with's Always open .ext files in…: its Change menu opens. */
+    at?: string | null
+    onerror: (e: string) => void; onsaved: () => void
+  } = $props()
 
   const GROUPS = ['Video', 'Audio', 'Pictures', 'Books & documents', 'Other types']
   const OTHER = GROUPS[4]
@@ -19,7 +23,16 @@
   async function load() {
     try { list = await api.programList() } catch (e) { onerror(String(e)) }
   }
-  onMount(load)
+  onMount(async () => {
+    await load()
+    const ext = at
+    at = null
+    const r = list?.rows.find(r => r.ext === ext)
+    if (!r) return
+    if (r.group === OTHER && !visible(OTHER).includes(r)) others = true
+    await tick()
+    document.querySelector<HTMLElement>(`.change[aria-label="${CSS.escape(S.changeProgramFor(r.ext))}"]`)?.click()
+  })
 
   /** The app's player, where a Video or Audio type plays in it. */
   const player = (r: ProgramRow) => r.choices.find(p => p.id === PLAYER)

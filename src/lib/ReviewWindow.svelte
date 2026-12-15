@@ -15,6 +15,7 @@
   import AskBox from './AskBox.svelte'
   import { hideError, showError, showToast } from './toast.svelte'
   import { S } from './strings'
+  import { openOnce, openWithActs } from './openWith'
 
   const win = getCurrentWindow()
   // The catalog, the Marks and the thumbnails are this window's catalog store's (`store.ts`).
@@ -153,7 +154,7 @@
 
 {#if ready && request}
   {#key run}
-    <Review works={works} label={request.label} {only} {start} {catalog} {notes} bind:marks={() => marks, setMarks} {thumbs} onagain={again}
+    <Review works={works} label={request.label} {only} {start} {catalog} {notes} bind:marks={() => marks, setMarks} {thumbs} onagain={again} openWith={openWithActs(openOnce, undefined, false)}
       onmove={(p, scope, resume) => (moving = { place: p, scope, resume })} onclose={close}>
       {#snippet chrome()}
         <span class="win">

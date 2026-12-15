@@ -10,7 +10,7 @@
   import Icon from './Icon.svelte'
   import { byline, type Authors } from './byline'
 
-  let { work, color, section, known = null, mark, ticks, thumb, details, tall, compact = false, path = false, from = 0, band = false, review = null, selected = false, onopen, ondialog, onmark, onfile, ongo, onreveal, onchoosecover, onremovecover }: {
+  let { work, color, section, known = null, mark, ticks, thumb, details, tall, compact = false, path = false, from = 0, band = false, review = null, selected = false, onopen, ondialog, onmark, onfile, onfilemenu, ongo, onreveal, onchoosecover, onremovecover }: {
     work: Work; color: string; section: string
     /** In a Books Section, the authors met across it: the title then shows its author apart. */
     known?: Authors | null
@@ -31,6 +31,8 @@
     /** Opens the Work's dialog: a single file's code and exercise files are listed there. */
     ondialog: () => void
     onmark: (m: 'next' | 'done' | null) => void; onfile: (path: string) => void
+    /** A file's own menu, on a right-click on one of its other files. */
+    onfilemenu?: (e: MouseEvent, path: string) => void
     ongo: (folder: string[]) => void; onreveal: () => void
     /** Choose a cover… for this Work (`decisions/2026/10/22/covers-are-chosen-never-fetched-by-themselves.md`). */
     onchoosecover: () => void
@@ -127,7 +129,7 @@
 {/snippet}
 {#snippet alsoLine()}
   {#if also.length || cc.length || code.length}
-    <p class="also">{S.also}{#each also as it, i (it.path)}{i ? ', ' : ' '}<button class="link" title={it.name} onclick={() => onfile(it.path)}>{it.ext.toUpperCase()}</button>{/each}{#each cc as it, i (it.path)}{also.length || i ? ', ' : ' '}<button class="link" title={it.name} onclick={() => onfile(it.path)}>{S.captionsIn(it.lang)}</button>{/each}{#if code.length}{also.length || cc.length ? ', ' : ' '}<button class="link" onclick={ondialog} aria-haspopup="dialog">{S.codeFiles(code.length)}</button>{/if}</p>
+    <p class="also">{S.also}{#each also as it, i (it.path)}{i ? ', ' : ' '}<button class="link" title={it.name} onclick={() => onfile(it.path)} oncontextmenu={e => onfilemenu?.(e, it.path)}>{it.ext.toUpperCase()}</button>{/each}{#each cc as it, i (it.path)}{also.length || i ? ', ' : ' '}<button class="link" title={it.name} onclick={() => onfile(it.path)} oncontextmenu={e => onfilemenu?.(e, it.path)}>{S.captionsIn(it.lang)}</button>{/each}{#if code.length}{also.length || cc.length ? ', ' : ' '}<button class="link" onclick={ondialog} aria-haspopup="dialog">{S.codeFiles(code.length)}</button>{/if}</p>
   {/if}
 {/snippet}
 {#snippet reveal()}

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type IconName = 'folder' | 'open' | 'globe' | 'launch' | 'refresh' | 'image' | 'gear' | 'trash' | 'star' | 'check' | 'done' | 'clear' | 'more' | 'down' | 'filter' | 'view' | 'home' | 'book' | 'play' | 'columns' | 'chev' | 'back' | 'review' | 'expand' | 'collapse' | 'section' | 'shortcut' | 'go' | 'pause' | 'prev' | 'next' | 'enlarge' | 'shrink' | 'sound' | 'mute'
+  export type IconName = 'folder' | 'open' | 'globe' | 'launch' | 'refresh' | 'image' | 'gear' | 'trash' | 'star' | 'check' | 'done' | 'clear' | 'more' | 'down' | 'filter' | 'view' | 'home' | 'book' | 'play' | 'columns' | 'chev' | 'back' | 'review' | 'expand' | 'collapse' | 'section' | 'shortcut' | 'go' | 'pause' | 'prev' | 'next' | 'enlarge' | 'shrink' | 'sound' | 'mute' | 'apps'
 </script>
 
 <script lang="ts">
@@ -20,6 +20,8 @@
     <path d="M4.5 12.5V9a3 3 0 0 1 3-3h5M10 3.5 12.5 6 10 8.5" />
   {:else if name === 'launch'}
     <path d="M7 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9M13.5 2.5l-6 6M9.5 2.5h4v4" />
+  {:else if name === 'apps'}
+    <rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" />
   {:else if name === 'refresh'}
     <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
   {:else if name === 'image'}
