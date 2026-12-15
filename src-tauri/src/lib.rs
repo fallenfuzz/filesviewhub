@@ -1336,7 +1336,6 @@ async fn programs_for(state: State<'_, AppState>, path: String) -> Result<progra
     tauri::async_runtime::spawn_blocking(move || programs::with_player(programs::list(vec![(ext, 1, sample)], &settings.open_with), &settings)).await.map_err(err)
 }
 
-
 /// Shows a file or a folder selected in its parent folder: File Explorer's `/select`, Finder's
 /// selection, or on Linux the file manager's ShowItems where it has one. `open` opens a folder
 /// itself instead, and so does a drive's top folder, which has no parent. A file that is not there
