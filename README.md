@@ -43,8 +43,9 @@ mounted somewhere else next time.
 Not there yet on Linux:
 
 - **Settings**, **Programs** has no list of programs. Each file other than video and music
-  opens in the program your system uses for its type, and **Open with** offers only **Choose
-  another program**, and **FilesViewHub** for video and music.
+  opens in the program your system uses for its type, and **Open with** lists no programs:
+  it offers **Choose another program** and **Always open .ext files in**, and **FilesViewHub**
+  for video and music.
 
 ### On a Mac
 
