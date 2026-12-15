@@ -4,6 +4,7 @@ mod details;
 mod drives;
 mod guard;
 mod keeper;
+mod launch;
 mod logs;
 mod marks;
 mod media;
@@ -1263,23 +1264,6 @@ fn checked_file(state: &AppState, path: &str) -> Result<String, &'static str> {
         .map_err(|e| if e == guard::OUTSIDE && inside_away(state, path) { AWAY } else { e })
 }
 
-/// The path the system is given to open: a server's path without its `\\?\` start, which
-/// File Explorer and many programs do not take. A path of 260 characters or more keeps it, since
-/// without it Windows cannot reach the file, and so does a name ending in a dot or a space, since
-/// without it Windows would drop that end and name another file.
-fn plain_unc(resolved: String) -> String {
-    match resolved.strip_prefix(r"\\?\UNC\") {
-        Some(r) if r.chars().count() + 2 < 260 && !r.split('\\').any(|n| n.ends_with(['.', ' '])) => format!(r"\\{r}"),
-        _ => resolved,
-    }
-}
-
-/// A file's type, read with trailing dots and spaces dropped, as Windows drops them, so `run.vbs.`
-/// is a script too where a share keeps that end.
-fn type_of(path: &str) -> String {
-    let name = Path::new(path).file_name().map(|n| n.to_string_lossy().trim_end_matches(['.', ' ']).to_string()).unwrap_or_default();
-    Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
-}
 
 /// What opening a file on a Drive that is not connected says.
 const AWAY: &str = "Its drive is not connected. Connect it, then choose Read folders again.";
@@ -1298,57 +1282,29 @@ struct Opened {
     play: bool,
 }
 
-/// Opens a file. A program the person picked is reached through the shell, which can take a
-/// moment, so the command runs off the main thread. A file only in the cloud is not opened
-/// unless `download` is set, since opening it makes the cloud app download it: its size comes
-/// back instead, for the UI to ask first. A type that plays in the app is left to the player
-/// (`programs::plays_inside`), unless `outside`: the player could not play it.
+/// Opens a file, in `program` for this one opening if given (Open with), as `launch::decide`
+/// chooses: a file only in the cloud is not opened unless `download` is set, since opening it
+/// makes the cloud app download it, and its size comes back for the UI to ask first; a type that
+/// plays in the app is left to the player, unless `outside`: the player could not play it.
 #[tauri::command]
-async fn open(app: AppHandle, state: State<'_, AppState>, path: String, download: Option<bool>, outside: Option<bool>) -> Result<Opened, String> {
+async fn open(app: AppHandle, state: State<'_, AppState>, path: String, program: Option<String>, download: Option<bool>, outside: Option<bool>) -> Result<Opened, String> {
     let path_given = path.clone();
-    let path = plain_unc(checked_file(&state, &path)?);
-    let ext = type_of(&path);
-    let inside = outside != Some(true) && programs::plays_inside(&state.keeper.settings(), &ext);
-    if inside && download != Some(true) && let Some(m) = std::fs::metadata(store::named(Path::new(&path))).ok().filter(scan::is_cloud) {
-        return Ok(Opened { cloud: Some(m.len()), play: false });
-    }
-    if inside {
-        if download == Some(true) {
-            media::approve(&path_given);
+    let path = launch::plain_unc(checked_file(&state, &path)?);
+    let ask = launch::Ask { program: program.as_deref(), download: download == Some(true), outside: outside == Some(true) };
+    let step = launch::decide(&state.keeper.settings(), &path, &ask, launch::cloud_size)?;
+    match step {
+        launch::Launch::Cloud(n) => {
+            log::info!("not opened yet: {path} is only in the cloud");
+            Ok(Opened { cloud: Some(n), play: false })
         }
-        return Ok(Opened { cloud: None, play: true });
-    }
-    // One that runs what it opens is never taken for a program or script type (`programs::refused`).
-    let program = state.keeper.settings().open_with.get(&ext).cloned().filter(|p| !programs::refused(&ext, p));
-    // Only a type the catalog knows opens from a click on its name; any other is shown in its
-    // folder, unless the person picked a program for its type (an editor for .js, say).
-    if program.is_none() && programs::reveals(&ext) {
-        log::info!("show {path} (only known types are opened)");
-        if let Some(why) = unshowable(&path) {
-            return Err(why);
+        launch::Launch::Play => {
+            if ask.download {
+                media::approve(&path_given);
+            }
+            Ok(Opened { cloud: None, play: true })
         }
-        return app.opener().reveal_item_in_dir(&path).map(|_| Opened::default()).map_err(err);
+        step => launch::run(&app, step, path, ask.download).await.map(|_| Opened::default()),
     }
-    if download != Some(true) && let Some(m) = std::fs::metadata(&path).ok().filter(scan::is_cloud) {
-        log::info!("not opened yet: {path} is only in the cloud");
-        return Ok(Opened { cloud: Some(m.len()), play: false });
-    }
-    log::info!("open {path}{}", if download == Some(true) { " (downloads it from the cloud first)" } else { "" });
-    let r = match program {
-        p if path.starts_with(r"\\?\") && path.split('\\').any(|n| n.ends_with(['.', ' '])) => {
-            let (e, f) = (ext.clone(), path.clone());
-            tauri::async_runtime::spawn_blocking(move || programs::open_as_named(p.as_deref(), &e, &f)).await.unwrap_or_else(|e| Err(err(e)))
-        }
-        Some(p) => {
-            let (e, f) = (ext.clone(), path.clone());
-            tauri::async_runtime::spawn_blocking(move || programs::open(&p, &e, &f)).await.unwrap_or_else(|e| Err(err(e)))
-        }
-        None => open_file(&app, &path),
-    };
-    if let Err(e) = &r {
-        log::warn!("cannot open {path}: {e}");
-    }
-    r.map(|_| Opened::default())
 }
 
 /// Settings, Programs: each type in the catalog with the program it opens in (`programs.rs`).
@@ -1360,36 +1316,6 @@ async fn program_list(state: State<'_, AppState>) -> Result<programs::Programs, 
     tauri::async_runtime::spawn_blocking(move || programs::with_player(programs::list(types, &settings.open_with), &settings)).await.map_err(err)
 }
 
-/// On Windows the file opens through Explorer, so the program it opens in sees a signed parent:
-/// Foxit PDF Reader warns when an unsigned app (this one) starts it directly.
-#[cfg(windows)]
-fn open_file(_app: &AppHandle, path: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    // Quoted by hand: Explorer splits an unquoted path at commas, and Windows paths hold no '"'.
-    std::process::Command::new(windir.join("explorer.exe")).raw_arg(format!("\"{path}\"")).spawn().map(drop).map_err(err)
-}
-
-#[cfg(not(windows))]
-fn open_file(app: &AppHandle, path: &str) -> Result<(), String> {
-    app.opener().open_path(path, None::<&str>).map_err(err)
-}
-
-/// Why File Explorer cannot show `path`: on Windows it reads a name ending in a dot or a space
-/// without that end, so it would show the file or folder beside it named without it, or nothing
-///. `None` for any other path, and on macOS and Linux.
-fn unshowable(path: &str) -> Option<String> {
-    use std::path::Component;
-    let names: Vec<String> = Path::new(path).components().filter_map(|c| match c {
-        Component::Normal(n) => Some(n.to_string_lossy().into_owned()),
-        _ => None,
-    }).collect();
-    let k = names.iter().position(|n| n.ends_with(['.', ' '])).filter(|_| cfg!(windows))?;
-    // The reason before the name, so a long name cut short in the status bar keeps it.
-    let n = &names[k];
-    let end = if n.ends_with('.') { "dot" } else { "space" };
-    Some(format!("File Explorer cannot show a name ending in a {end}: \u{201c}{n}\u{201d}"))
-}
 
 /// Shows a file or a folder selected in its parent folder: File Explorer's `/select`, Finder's
 /// selection, or on Linux the file manager's ShowItems where it has one. `open` opens a folder
@@ -1407,7 +1333,7 @@ fn reveal(app: AppHandle, state: State<'_, AppState>, path: String, open: Option
     if !ours(&path) {
         checked_file(&state, &path)?;
     }
-    if let Some(why) = unshowable(&path) {
+    if let Some(why) = launch::unshowable(&path) {
         return Err(why);
     }
     let p = Path::new(&path);
@@ -2190,37 +2116,6 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// File Explorer is never asked to show a name ending in a dot or a space, or what is inside
-    /// one: it would show the sibling without that end.
-    #[test]
-    fn explorer_is_not_asked_to_show_a_name_ending_in_a_dot() {
-        for p in [r"Q:\tmp\Books\a.pdf", r"Q:\tmp\Books\a.b.pdf"] {
-            assert_eq!(unshowable(p), None);
-        }
-        if cfg!(windows) {
-            assert_eq!(unshowable(r"Q:\tmp\Books.\a.pdf").unwrap(), "File Explorer cannot show a name ending in a dot: \u{201c}Books.\u{201d}");
-            assert_eq!(unshowable(r"\\?\Q:\tmp\Books\a.pdf ").unwrap(), "File Explorer cannot show a name ending in a space: \u{201c}a.pdf \u{201d}");
-        } else {
-            assert_eq!(unshowable("/tmp/Books./a.pdf"), None);
-        }
-    }
-
-    /// The path the system is given has no `\\?\` start, unless a name ends in a dot or a space or
-    /// the path is too long without it.
-    #[test]
-    fn a_server_path_is_opened_without_its_verbatim_start() {
-        assert_eq!(plain_unc(r"\\?\UNC\wsl$\Ubuntu-24.04\tmp\a.pdf".into()), r"\\wsl$\Ubuntu-24.04\tmp\a.pdf");
-        assert_eq!(plain_unc(r"\\?\UNC\srv\share\x.\a.pdf".into()), r"\\?\UNC\srv\share\x.\a.pdf");
-        let long = format!(r"\\?\UNC\srv\share\{}\a.pdf", "x".repeat(250));
-        assert_eq!(plain_unc(long.clone()), long);
-        assert_eq!(plain_unc(r"E:\Books\a.pdf".into()), r"E:\Books\a.pdf");
-    }
-    #[test]
-    fn a_type_is_read_without_a_trailing_dot_or_space() {
-        for (path, ext) in [(r"\\?\UNC\srv\share\run.VBS.", "vbs"), (r"\\?\UNC\srv\share\run.vbs ", "vbs"), (r"\\?\UNC\srv\Books.\a.pdf", "pdf"), (r"E:\Books\notes", "")] {
-            assert_eq!(type_of(path), ext, "{path}");
-        }
-    }
 
     #[test]
     #[cfg_attr(not(windows), ignore = "Windows paths")]

@@ -159,10 +159,15 @@ pub const INSIDE: &str = "filesviewhub:player";
 /// is checked on a Mac (#39).
 pub const INSIDE_BY_DEFAULT: bool = !cfg!(target_os = "macos");
 
+/// Whether `ext` is a Video or Audio type, one the app's player can play.
+pub fn plays(ext: &str) -> bool {
+    matches!(class_of(ext), Some(Class::Video | Class::Audio))
+}
+
 /// Whether a file of type `ext` plays in the app: a Video or Audio type with no program picked in
 /// `open_with`, set to play in the app or left to `INSIDE_BY_DEFAULT`.
 pub fn plays_inside(s: &crate::store::Settings, ext: &str) -> bool {
-    matches!(class_of(ext), Some(Class::Video | Class::Audio)) && !s.open_with.contains_key(ext) && *s.plays.get(ext).unwrap_or(&INSIDE_BY_DEFAULT)
+    plays(ext) && !s.open_with.contains_key(ext) && *s.plays.get(ext).unwrap_or(&INSIDE_BY_DEFAULT)
 }
 
 /// Sets the program type `ext` opens in: `INSIDE` for the app's player, `None` for the system's

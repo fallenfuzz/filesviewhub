@@ -412,7 +412,7 @@ mod tests {
         let s = |p: PathBuf| p.to_string_lossy().to_string();
         let a = dotted.join("a.pdf");
         assert_eq!(store::real(&a), v(a.clone()), "the dot is kept, with the start that keeps it");
-        assert_eq!(std::fs::read_to_string(crate::plain_unc(s(store::real(&a)))).unwrap(), s(dotted.clone()), "its own file opens");
+        assert_eq!(std::fs::read_to_string(crate::launch::plain_unc(s(store::real(&a)))).unwrap(), s(dotted.clone()), "its own file opens");
         let folders = [dotted.clone()];
         assert!(opens(&folders, &s(a.clone()), store::real, is_link), "a file of the checked Books.");
         assert!(!opens(&folders, &s(plain.join("a.pdf")), store::real, is_link), "a file of the unchecked Books");

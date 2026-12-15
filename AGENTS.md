@@ -73,7 +73,7 @@ Linux ships as an AppImage.
   page counts; `covers.rs` covers stored inside books and Office files; `pdf.rs` the PDFium child
   process; `tools.rs` running the bundled tools; `chosen.rs` the covers the person chose
   (`covers.json` and `Covers/` in StoredData); `web.rs` the cover search of Choose a cover…;
-  `programs.rs` the program each type opens in; `guard.rs` the path guard; `media.rs` the player's files; `logs.rs` the logs Settings, Log reads, the log plugin's
+  `programs.rs` the program each type opens in; `guard.rs` the path guard; `launch.rs` the open step; `media.rs` the player's files; `logs.rs` the logs Settings, Log reads, the log plugin's
   setup and the early logger; `keeper.rs` the
   catalog, the settings and every change to them; `lib.rs` commands.
 - `src/` (Svelte UI): the catalog's shapes and Work rules in `lib/model.ts` (no Tauri); the

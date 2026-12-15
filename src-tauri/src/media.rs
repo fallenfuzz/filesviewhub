@@ -188,7 +188,7 @@ pub fn respond(app: &tauri::AppHandle, path: &str, range_header: Option<&str>) -
     let state = app.state::<AppState>();
     let res = tauri::http::Response::builder().header("Accept-Ranges", "bytes");
     let status = |s: u16| tauri::http::Response::builder().status(s).body(vec![]).unwrap();
-    let ext = crate::type_of(path);
+    let ext = crate::launch::type_of(path);
     if !matches!(scan::class_of(&ext), Some(scan::Class::Video | scan::Class::Audio)) {
         return status(403);
     }
@@ -331,7 +331,7 @@ fn state_of(state: &AppState, path: &str) -> Result<State, String> {
 #[tauri::command(async)]
 pub fn media_program(state: tauri::State<'_, AppState>, path: String) -> Result<Option<String>, String> {
     let real = checked_file(&state, &path)?;
-    let ext = crate::type_of(&real);
+    let ext = crate::launch::type_of(&real);
     let sample = (!scan::now_cloud(&real)).then_some(real);
     let list = crate::programs::list(vec![(ext, 1, sample)], &Default::default());
     Ok(list.rows.into_iter().next().and_then(|r| r.default).map(|p| p.name).filter(|n| !n.is_empty()))
@@ -341,7 +341,7 @@ pub fn media_program(state: tauri::State<'_, AppState>, path: String) -> Result<
 /// sound only in an `.mp4` has width 0 and is no failure. `true` when it cannot be told.
 #[tauri::command(async)]
 pub fn media_has_video(state: tauri::State<'_, AppState>, path: String) -> Result<bool, String> {
-    if scan::class_of(&crate::type_of(&path)) != Some(scan::Class::Video) {
+    if scan::class_of(&crate::launch::type_of(&path)) != Some(scan::Class::Video) {
         return Ok(true);
     }
     let real = checked_file(&state, &path)?;
